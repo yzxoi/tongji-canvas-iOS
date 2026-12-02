@@ -14,9 +14,9 @@ targets:
       - path: TongJiCanvas
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.mln.tongji-canvas-ios
-        MARKETING_VERSION: "1.2"
-        CURRENT_PROJECT_VERSION: "3"
+        PRODUCT_BUNDLE_IDENTIFIER: com.yzx.tongji-canvas-ios
+        MARKETING_VERSION: "1.2.1"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
@@ -30,6 +30,8 @@ targets:
       properties:
         CFBundleName: CanvasSessionMux
         CFBundleDisplayName: Session Mux
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: Camera is used to capture QR codes for HTTP request multiplexing experiments.
         NSPhotoLibraryUsageDescription: Photo library access for importing QR code images.
         UILaunchScreen:

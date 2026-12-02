@@ -3,7 +3,7 @@
 *A Concurrent Per-User HTTP Proxy for LMS Attendance*
 
 [![CI](https://github.com/yzxoi/tongji-canvas-iOS/actions/workflows/ci.yml/badge.svg)](https://github.com/yzxoi/tongji-canvas-iOS/actions/workflows/ci.yml)
-[![Version](https://img.shields.io/badge/Version-1.2-7C3AED)](https://github.com/yzxoi/tongji-canvas-iOS/releases)
+[![Version](https://img.shields.io/badge/Version-1.2.1-7C3AED)](https://github.com/yzxoi/tongji-canvas-iOS/releases)
 [![Swift](https://img.shields.io/badge/Swift-6.0-FA7343?logo=swift)](https://swift.org)
 [![iOS](https://img.shields.io/badge/iOS-17.0%2B-000000?logo=apple)](https://developer.apple.com/ios)
 [![Xcode](https://img.shields.io/badge/Xcode-16.0%2B-147EFB?logo=xcode)](https://developer.apple.com/xcode)

@@ -56,7 +56,9 @@ struct AboutView: View {
             }
 
             HStack(spacing: Spacing.sm) {
-                metaPill(icon: "checkmark.seal.fill", text: "v1.2")
+                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                    metaPill(icon: "checkmark.seal.fill", text: "v\(version)")
+                }
                 metaPill(icon: "swift", text: "Swift 6")
                 metaPill(icon: "apple.logo", text: "iOS 17+")
             }
