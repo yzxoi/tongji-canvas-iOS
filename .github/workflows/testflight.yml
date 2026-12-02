@@ -1,0 +1,125 @@
+name: Release / TestFlight
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (for example v1.2.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: testflight
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      IOS_BUNDLE_ID: com.yzx.tongji-canvas-ios
+      TESTFLIGHT_EXTERNAL_GROUP_ID: ${{ vars.TESTFLIGHT_EXTERNAL_GROUP_ID }}
+      ASC_TELEMETRY_DISABLED: '1'
+      ASC_TIMEOUT: 90s
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify and read the published tag
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Use a published vMAJOR.MINOR.PATCH release tag."
+            exit 1
+          fi
+          release=$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease,url)
+          jq -e '.isDraft == false and .isPrerelease == false' <<< "$release" >/dev/null
+          commit=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
+          if ! git merge-base --is-ancestor "$commit" origin/main ||
+             [[ "$GITHUB_EVENT_NAME" == release && "$commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::The release tag must resolve to its published commit on main."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/testflight/source"
+          git archive "$commit" | tar -x -C "$RUNNER_TEMP/testflight/source"
+          cd "$RUNNER_TEMP/testflight/source"
+          settings=$(xcodebuild -project TongJiCanvas.xcodeproj -scheme TongJiCanvas \
+            -configuration Release -destination 'generic/platform=iOS' -showBuildSettings -json)
+          version=$(jq -er '.[] | select(.target == "TongJiCanvas") | .buildSettings.MARKETING_VERSION' <<< "$settings")
+          build=$(jq -er '.[] | select(.target == "TongJiCanvas") | .buildSettings.CURRENT_PROJECT_VERSION' <<< "$settings")
+          bundle=$(jq -er '.[] | select(.target == "TongJiCanvas") | .buildSettings.PRODUCT_BUNDLE_IDENTIFIER' <<< "$settings")
+          if [[ "v$version" != "$RELEASE_TAG" || ! "$build" =~ ^[0-9]+$ || "$bundle" != "$IOS_BUNDLE_ID" ]]; then
+            echo "::error::The tag, bundle identifier, and build settings do not match the iOS release."
+            exit 1
+          fi
+          printf 'version=%s\nbuild=%s\nurl=%s\n' "$version" "$build" "$(jq -er .url <<< "$release")" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate and check for an existing Apple build
+        id: apple
+        env:
+          ASC_PRIVATE_KEY_BASE64: ${{ secrets.ASC_PRIVATE_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_BUILD: ${{ steps.release.outputs.build }}
+        run: |
+          for key in ASC_PRIVATE_KEY_BASE64 ASC_KEY_ID ASC_ISSUER_ID; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "::error::Set $key in the testflight GitHub environment."
+              exit 1
+            fi
+          done
+
+          release_script="$GITHUB_WORKSPACE/.github/scripts/testflight.py"
+          cd "$RUNNER_TEMP/testflight"
+          umask 077
+          printf '%s' "$ASC_PRIVATE_KEY_BASE64" | base64 -D > AuthKey.p8
+
+          case "$(uname -m)" in
+            arm64) arch=arm64; digest=7e1d5dfafa053555f4db63478dbcba6f2a39b1563b2171ca3f4b6404f27afbb0 ;;
+            x86_64) arch=amd64; digest=b5ce1901558f26b56fe2dd08138e760d647f2772a8e75047197e0ef5b2199263 ;;
+            *) echo "::error::Unsupported macOS runner architecture."; exit 1 ;;
+          esac
+          curl -fsSL --retry 3 "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/5.0.0/asc_5.0.0_macOS_${arch}" -o asc
+          printf '%s  asc\n' "$digest" | shasum -a 256 -c
+          chmod u+x asc
+          ./asc auth login --bypass-keychain --local --name testflight \
+            --key-id "$ASC_KEY_ID" --issuer-id "$ASC_ISSUER_ID" --private-key "$PWD/AuthKey.p8" --network
+
+          python3 "$release_script" prepare
+
+      - name: Archive and export the signed IPA
+        if: steps.apple.outputs.needs_upload == 'true'
+        env:
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: bash .github/scripts/archive-testflight.sh
+
+      - name: Upload and report TestFlight status
+        env:
+          APP_ID: ${{ steps.apple.outputs.app_id }}
+          NEEDS_UPLOAD: ${{ steps.apple.outputs.needs_upload }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          RELEASE_BUILD: ${{ steps.release.outputs.build }}
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+        run: python3 .github/scripts/testflight.py publish
+
+      - name: Remove temporary signing and authentication files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/testflight"

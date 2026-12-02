@@ -251,6 +251,20 @@ xcodebuild test -scheme TongJiCanvas \
 
 The CI workflow (`.github/workflows/ci.yml`) regenerates the project with `xcodegen` and tests on the macOS-15 GitHub runner with ad-hoc signing, so a fresh checkout matches the CI environment without an Apple Developer account.
 
+### TestFlight releases
+
+Publishing a stable GitHub Release tagged `vMAJOR.MINOR.PATCH` on `main` runs **Release / TestFlight**. The workflow uses the source and build number from that tag. To send an existing release, run the workflow from `main` with its tag, for example `v1.2.1`. Use the same tag to resume an upload already recorded by Apple.
+
+Set up an iOS app record for `com.yzx.tongji-canvas-ios` in App Store Connect. Add these secrets to the repository's `testflight` GitHub Actions environment.
+
+| Secrets | Value |
+| --- | --- |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY_BASE64` | An App Store Connect team API key with access to the app. Use a role with permission to manage TestFlight when submitting for beta review. Base64-encode the `.p8` key. |
+| `IOS_DISTRIBUTION_P12_BASE64`, `IOS_P12_PASSWORD` | The Base64-encoded Apple Distribution `.p12` and its export password. |
+| `IOS_PROFILE_BASE64` | The Base64-encoded App Store distribution profile for this bundle ID and certificate. |
+
+Set the `TESTFLIGHT_EXTERNAL_GROUP_ID` environment variable to submit the processed build to Beta App Review for that external group. First complete the app's TestFlight information and beta review contact and sign-in details in App Store Connect. Leave the variable unset for upload and processing only. The workflow summary shows the Apple build and the beta review status. GitHub Releases provide source archives.
+
 ### Requirements
 
 | Item                    | Version |
