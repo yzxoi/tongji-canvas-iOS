@@ -35,6 +35,21 @@ struct SessionRepositoryTests {
         #expect(updated.accessToken == "new_token")
     }
 
+    @Test func escapedNameRefreshesExistingIdentityAndPreservesMembership() throws {
+        let original = try repo.addOrUpdate(displayName: "O'Connor_123", accessToken: "old")
+        var course = repo.addCourse(name: "Math")
+        course.memberIds = [original.id]
+        repo.update(course)
+        let page = #"<div class="content nomsg"><div>签到人员：O&#39;Connor</div><div>学号/工号：123</div></div>"#
+        let name = try #require(LoginViewModel.identity(in: page))
+        try repo.addOrUpdate(displayName: name, accessToken: "new")
+
+        let restored = SessionRepository()
+        #expect(restored.sessions.map(\.id) == [original.id])
+        #expect(restored.sessions.first?.accessToken == "new")
+        #expect(restored.courses.first?.memberIds == [original.id])
+    }
+
     @Test func removeSession() throws {
         let session = try repo.addOrUpdate(displayName: "TestUser", accessToken: "token")
         #expect(repo.sessions.count == 1)

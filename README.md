@@ -182,7 +182,7 @@ The network path runs off the main actor. The view model coordinates the results
 User logs in (WKWebView)
        │
        ▼
-WKHTTPCookieStoreObserver detects _canvas_middle_session
+WebKit snapshots _canvas_middle_session before the landing request
        │
        ▼
 Fixed login probe verifies both name and ID before saving
@@ -196,7 +196,7 @@ On app launch, SessionRepository restores each credential from Keychain.
 At scan time, the app sets the Cookie header for that identity's request.
 ```
 
-Login uses one interactive WebKit session in an isolated store. An empty JSON 404 on the initial login page can trigger up to four sequential reloads of the fixed login URL. The app keeps recent mobile cookies in memory for the current navigation, excludes the value from a 404 landing page and verifies one candidate. It saves that credential only after the response contains both a name and an ID.
+Login uses one interactive WebKit session in an isolated store. An empty JSON 404 on the initial login page can trigger up to four sequential reloads of the fixed login URL. Before allowing the post-login landing request, the app reads the mobile cookie set by the redirect. A 404 uses this snapshot whether or not the error page changed the cookie. A 200 can supply a refreshed cookie. Verification requires both a name and an ID. The app decodes HTML character references in both fields before matching an existing identity.
 
 Keychain updates replace an existing value in place. The app publishes the new identity only after the write succeeds. If an import stops on a write error, earlier successful entries remain saved. A stored cookie can survive an app restart. Canvas determines how long the session is valid.
 
@@ -229,15 +229,15 @@ UI surfaces flow from a small set of tokens declared in `Extensions/Color+Hex.sw
 
 ## Test Suite
 
-64 tests across 6 suites, all passing under Swift Testing with `ENABLE_TESTABILITY = YES`.
+67 tests across 6 suites, all passing under Swift Testing with `ENABLE_TESTABILITY = YES`.
 
 | Suite | Count | Coverage |
 |---|---|---|
 | `BatchSignViewModelTests` | 12 | Progress computation, counts, `hasActiveSigning`, `toggleExpanded`, `SignStatus` labels/icons |
-| `CanvasResponseTests`     | 14 | Session verification, overlapping attempts, cancellation, 404s, redirects and destination checks |
+| `CanvasResponseTests`     | 16 | Callback preservation, HTML character references, session verification, overlapping attempts, cancellation, 404s, redirects and destination checks |
 | `CookieHelperTests`       |  9 | Single / multiple / empty / equals-in-value parsing, custom domain, real-world cookie string |
 | `UserSessionTests`        |  6 | UUID generation, `hasCredentials`, Codable round-trip (token exclusion verified), `Equatable` |
-| `SessionRepositoryTests`  | 16 | CRUD, reload, credential write failures, nil-token removal, import / export round-trip, `selectedIds` persistence |
+| `SessionRepositoryTests`  | 17 | CRUD, identity refresh and course membership, reload, credential write failures, nil-token removal, import / export round-trip, `selectedIds` persistence |
 | `KeychainHelperTests`     |  7 | `SecItemAdd` / `Update` / `CopyMatching` / `Delete`, overwrite, empty value, special characters, `deleteAll` |
 
 `SessionRepositoryTests` is annotated `@Suite(.serialized)` to prevent concurrent `UserDefaults` mutation. `KeychainHelperTests` uses per-case UUID-scoped keys for full concurrency safety.

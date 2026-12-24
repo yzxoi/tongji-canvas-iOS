@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 @MainActor
-final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
+final class LoginViewModel: ObservableObject {
     @Published var currentURL = ""
     @Published var loginDetected = false
     @Published var isMobileUA = true
@@ -15,7 +15,8 @@ final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserve
     var repo: SessionRepository?
 
     private var verification: Task<Void, Never>?
-    private var candidates: [String] = []
+    private var callbackToken: String?
+    private var loadingEntry = false
     private var entryAttempts = 0
     private var generation = 0
 
@@ -28,17 +29,15 @@ final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserve
         wv.customUserAgent = currentUA
         entryAttempts = 0
         loginDetected = false
-        wv.configuration.websiteDataStore.httpCookieStore.add(self)
         loadProbe()
     }
 
     func stop() {
         generation += 1
         verification?.cancel()
-        webView?.configuration.websiteDataStore.httpCookieStore.remove(self)
         webView?.stopLoading()
         webView = nil
-        candidates.removeAll()
+        callbackToken = nil
     }
 
     func switchUA(toMobile: Bool) {
@@ -48,33 +47,29 @@ final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserve
     }
 
     private func loadProbe() {
+        loadingEntry = true
         entryAttempts += 1
         statusMessage = "Complete IAM authentication below. Cookies will be captured automatically."
         webView?.load(URLRequest(url: loginURL, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
-    // A subsequent error page can replace the cookie set during the redirect.
-    // Keep only short-lived, unverified candidates in this isolated login view.
-    func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
-        guard cookieStore === webView?.configuration.websiteDataStore.httpCookieStore else { return }
-        let version = generation
-        cookieStore.getAllCookies { [weak self] cookies in
-            guard let self, version == generation else { return }
-            remember(cookies)
-        }
-    }
-
-    private func remember(_ cookies: [HTTPCookie]) {
-        guard let value = CookieHelper.mobileSession(in: cookies), candidates.last != value else { return }
-        candidates.append(value)
-        candidates = Array(candidates.suffix(3))
-    }
-
-    func navigationStarted(_ view: WKWebView) {
+    // WebKit may hide Set-Cookie in the final response. Read the store before allowing
+    // the landing request, after the preceding redirect has applied its cookies.
+    func willNavigate(_ view: WKWebView, to url: URL?) async {
         guard view === webView else { return }
         verification?.cancel()
         generation += 1
-        candidates.removeAll()
+        callbackToken = nil
+        // An explicit entry reload may still carry a previous anonymous 404 cookie.
+        if loadingEntry {
+            loadingEntry = false
+            return
+        }
+        guard let url, CookieHelper.isAttendanceURL(url) else { return }
+        let version = generation
+        let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+        guard version == generation, view === webView else { return }
+        callbackToken = CookieHelper.mobileSession(in: cookies)
     }
 
     func finished(_ view: WKWebView, response: HTTPURLResponse?) {
@@ -92,9 +87,9 @@ final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserve
             guard let self, let view else { return }
             let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
             guard !Task.isCancelled, view === webView, view.url == url else { return }
-            remember(cookies)
-            let rejected = response.statusCode == 404 ? CookieHelper.mobileSession(in: cookies) : nil
-            guard let token = Self.verificationToken(candidates: candidates, rejected: rejected) else {
+            guard let token = Self.verificationToken(status: response.statusCode,
+                                                     callback: callbackToken,
+                                                     current: CookieHelper.mobileSession(in: cookies)) else {
                 // Keep a single interactive IAM navigation. Only reload the fixed anonymous
                 // entry page if there is no callback credential to verify.
                 if response.statusCode == 404, response.mimeType == "application/json",
@@ -121,7 +116,7 @@ final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserve
                     return
                 }
                 loginDetected = true
-                candidates.removeAll()
+                callbackToken = nil
                 onSaved()
                 return
             }
@@ -129,9 +124,12 @@ final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserve
         }
     }
 
-    static func verificationToken(candidates: [String], rejected: String?) -> String? {
-        // Pin the latest eligible cookie for the entire race. Never mix identities.
-        candidates.last { $0 != rejected }
+    static func verificationToken(status: Int, callback: String?, current: String?) -> String? {
+        switch status {
+        case 404: return callback
+        case 200: return current ?? callback
+        default: return nil
+        }
     }
 
     func verifiedIdentity(
@@ -154,10 +152,22 @@ final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserve
             guard let regex = try? NSRegularExpression(pattern: pattern),
                   let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
                   let range = Range(match.range(at: 1), in: html) else { return nil }
-            let value = html[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = decodeReferences(in: String(html[range])).trimmingCharacters(in: .whitespacesAndNewlines)
             return value.isEmpty ? nil : value
         }
         guard let name = field("签到人员"), let id = field("学号/工号") else { return nil }
         return "\(name)_\(id)"
+    }
+
+    // Foundation's inline parser decodes HTML character references. Feed it only the
+    // references so punctuation in a display name is never interpreted as Markdown.
+    private nonisolated static func decodeReferences(in text: String) -> String {
+        guard text.contains("&") else { return text }
+        return text.replacing(/&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]+);/) { match in
+            let reference = String(match.output)
+            guard let decoded = try? AttributedString(markdown: reference,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) else { return reference }
+            return String(decoded.characters)
+        }
     }
 }

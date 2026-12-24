@@ -136,13 +136,12 @@ struct LoginWebViewWrapper: UIViewRepresentable {
 
         private var mainResponse: HTTPURLResponse?
 
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation _: WKNavigation!) {
-            mainResponse = nil
-            vm.navigationStarted(webView)
-        }
-
-        func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation _: WKNavigation!) {
-            vm.cookiesDidChange(in: webView.configuration.websiteDataStore.httpCookieStore)
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            if action.targetFrame?.isMainFrame == true {
+                mainResponse = nil
+                await vm.willNavigate(webView, to: action.request.url)
+            }
+            return .allow
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,

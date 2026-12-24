@@ -125,6 +125,13 @@ struct CanvasResponseTests {
         #expect(LoginViewModel.identity(in: partial + "<div>签到人员： 测试 </div></div>") == "测试_123")
     }
 
+    @Test func identityDecodesReferencesOnceAndPreservesLiteralPunctuation() {
+        let page = #"<div class="content nomsg"><div>学号/工号：&#x31;23</div><div>签到人员：&nbsp;O&#39;**L&eacute;a** &amp; &amp;lt;&nbsp;</div></div>"#
+        #expect(LoginViewModel.identity(in: page) == "O'**Léa** & &lt;_123")
+        let blank = #"<div class="content nomsg"><div>学号/工号：123</div><div>签到人员：&nbsp;</div></div>"#
+        #expect(LoginViewModel.identity(in: blank) == nil)
+    }
+
     @Test func restrictCredentials() {
         let url = LoginViewModel().loginURL
         #expect(CookieHelper.isAttendanceURL(url))
@@ -191,12 +198,17 @@ extension CanvasResponseTests {
         return request
     }
 
+    @Test func landingWithoutCookieReplacementKeepsCallback() {
+        #expect(LoginViewModel.verificationToken(status: 404, callback: "valid", current: "valid") == "valid")
+        #expect(LoginViewModel.verificationToken(status: 404, callback: nil, current: "error-page") == nil)
+        #expect(LoginViewModel.verificationToken(status: 200, callback: "valid", current: "rotated") == "rotated")
+    }
+
     @Test func callbackSurvivesErrorPageAndFourTransient404s() async throws {
         let html = #"<div class="content nomsg"><div>学号/工号：123</div><div>签到人员：测试</div></div>"#
         let vm = LoginViewModel()
         let token = try #require(LoginViewModel.verificationToken(
-            candidates: ["anonymous", "callback", "error-page"], rejected: "error-page"))
-        #expect(LoginViewModel.verificationToken(candidates: ["error-page"], rejected: "error-page") == nil)
+            status: 404, callback: "callback", current: "error-page"))
         let stub = CanvasStub([.empty, .empty, .empty, .empty, .init(200, html)])
         let result = await vm.verifiedIdentity(token: token, send: stub.send)
         #expect(result?.token == "callback")
