@@ -29,12 +29,13 @@ struct LoginView: View {
                     statusChip(
                         icon: vm.loginDetected ? "checkmark.shield" : "clock",
                         label: vm.loginDetected
-                            ? (vm.countdown > 0 ? "Capture in \(vm.countdown)s" : "Captured")
+                            ? "Captured"
                             : "Awaiting login"
                     )
                 }
 
                 LoginWebViewWrapper(vm: vm)
+                    .id(vm.isMobileUA)
                     .clipShape(RoundedRectangle(cornerRadius: 24))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .top) {
@@ -119,7 +120,7 @@ struct LoginWebViewWrapper: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default()
+        config.websiteDataStore = .nonPersistent()
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.navigationDelegate = context.coordinator
         wv.allowsBackForwardNavigationGestures = true
@@ -133,15 +134,28 @@ struct LoginWebViewWrapper: UIViewRepresentable {
         let vm: LoginViewModel
         init(vm: LoginViewModel) { self.vm = vm }
 
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     preferences: WKWebpagePreferences,
-                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-            if let url = action.request.url { vm.handleURLChange(url) }
-            decisionHandler(.allow, preferences)
+        private var mainResponse: HTTPURLResponse?
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            if action.targetFrame?.isMainFrame == true {
+                mainResponse = nil
+                await vm.willNavigate(webView, to: action.request.url)
+            }
+            return .allow
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                     decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+            if response.isForMainFrame { mainResponse = response.response as? HTTPURLResponse }
+            decisionHandler(.allow)
         }
 
         func webView(_ webView: WKWebView, didFinish _: WKNavigation!) {
-            if let url = webView.url { vm.handleURLChange(url) }
+            vm.finished(webView, response: mainResponse)
         }
+    }
+
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        if view === coordinator.vm.webView { coordinator.vm.stop() }
     }
 }

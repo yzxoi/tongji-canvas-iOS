@@ -52,31 +52,12 @@ final class BatchSignViewModel: ObservableObject {
     private var sessions: [UserSession] = []
     let attendanceURL: URL
 
-    private static let mobileUA =
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.0.0 Mobile/15E148 Safari/604.1"
-
-    static let urlSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        config.timeoutIntervalForRequest = 5
-        config.timeoutIntervalForResource = 10
-        config.httpMaximumConnectionsPerHost = 8
-        config.httpAdditionalHeaders = [
-            "User-Agent": mobileUA,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8"
-        ]
-        return URLSession(configuration: config)
-    }()
-
     var hasActiveSigning: Bool { statuses.values.contains(.signing) }
 
     init(attendanceURL: URL) { self.attendanceURL = attendanceURL }
 
     func start(sessions: [UserSession]) {
+        guard statuses.isEmpty else { return }
         self.sessions = sessions
         allComplete = false
         errorSummary = nil
@@ -85,11 +66,15 @@ final class BatchSignViewModel: ObservableObject {
     }
 
     func retry(session: UserSession) {
+        guard statuses[session.id] != .signing else { return }
         statuses[session.id] = .signing
         resultHTML.removeValue(forKey: session.id)
         allComplete = false
         errorSummary = nil
-        Task { await sign(session: session) }
+        Task {
+            await sign(session: session)
+            finishIfReady()
+        }
     }
 
     func toggleExpanded(_ id: UUID) {
@@ -104,6 +89,11 @@ final class BatchSignViewModel: ObservableObject {
                 group.addTask { [weak self] in await self?.sign(session: session) }
             }
         }
+        finishIfReady()
+    }
+
+    private func finishIfReady() {
+        guard !hasActiveSigning else { return }
         let failures = statuses.filter { $0.value == .failure || $0.value == .expired }
         if !failures.isEmpty {
             let expiredCount = failures.filter { $0.value == .expired }.count
@@ -137,94 +127,55 @@ final class BatchSignViewModel: ObservableObject {
         url: URL,
         cookieValue: String
     ) async -> SignResult {
-        var request = URLRequest(
-            url: url,
-            cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
-            timeoutInterval: 5
-        )
-        if !cookieValue.isEmpty {
-            request.setValue(cookieValue, forHTTPHeaderField: "Cookie")
+        guard CookieHelper.isAttendanceURL(url) else {
+            return SignResult(html: "Invalid Canvas link.", status: .failure)
         }
-
-        let firstResult = await executeRequest(request)
-        switch firstResult {
-        case .success(let html):
-            return evaluate(html: html)
-        case .failure(let error):
-            if shouldRetry(error) {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                let secondResult = await executeRequest(request)
-                switch secondResult {
-                case .success(let html):
-                    return evaluate(html: html)
-                case .failure:
-                    return SignResult(
-                        html: errorPlaceholder(error: error),
-                        status: .failure
-                    )
-                }
-            } else {
-                return SignResult(
-                    html: errorPlaceholder(error: error),
-                    status: .failure
-                )
-            }
+        guard !cookieValue.isEmpty else {
+            return SignResult(html: "No credential. Please sign in.", status: .expired)
         }
-    }
-
-    private nonisolated static func executeRequest(_ request: URLRequest) async -> Result<String, Error> {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+                                 timeoutInterval: 5)
+        request.setValue(cookieValue, forHTTPHeaderField: "Cookie")
         do {
-            let (data, response) = try await urlSession.data(for: request)
-            let html = decodeHTML(data: data, response: response)
-            return .success(html)
+            let reply = try await sendMobileRequest(request)
+            let http = reply.http
+            let html = reply.html
+            let status = classify(http, html: html)
+            let detail = status == .expired ? "Canvas requires sign-in."
+                : "Canvas returned HTTP \(http.statusCode). Attendance not confirmed."
+            return SignResult(html: http.statusCode == 200 ? html : detail, status: status)
         } catch {
-            return .failure(error)
+            return SignResult(html: errorPlaceholder(error: error), status: .failure)
         }
     }
 
-    private nonisolated static func evaluate(html: String) -> SignResult {
-        // Detect session expiry (redirected to IAM login)
-        let lowerHTML = html.lowercased()
-        let isExpired = lowerHTML.contains("统一身份认证")
-            || lowerHTML.contains("oauth2/authorize")
-            || lowerHTML.contains("openid_connect")
-            || lowerHTML.contains("/login")
-
-        if isExpired {
-            return SignResult(html: html, status: .expired)
+    nonisolated static func sendMobileRequest(
+        _ request: URLRequest, send: @escaping CanvasMobileRequest.Transport = CanvasMobileRequest.send
+    ) async throws -> CanvasMobileRequest.Reply {
+        try await CanvasMobileRequest.firstOK(request, send: send) {
+            classify($0.http, html: $0.html) == .success
         }
-
-        let success = html.contains("签到成功")
-            || html.contains("已签过")
-            || html.contains("签到已完成")
-        return SignResult(html: html, status: success ? .success : .failure)
     }
 
-    private nonisolated static func shouldRetry(_ error: Error) -> Bool {
-        let code = (error as? URLError)?.code
-        return code == .timedOut
-            || code == .networkConnectionLost
-            || code == .notConnectedToInternet
-            || code == .dnsLookupFailed
-            || code == .cannotFindHost
-            || code == .cannotConnectToHost
-    }
-
-    // MARK: - HTML decode
-
-    private nonisolated static func decodeHTML(data: Data, response: URLResponse) -> String {
-        if let textEncodingName = response.textEncodingName {
-            let cfEnc = CFStringConvertIANACharSetNameToEncoding(textEncodingName as CFString)
-            if cfEnc != kCFStringEncodingInvalidId {
-                let nsEnc = CFStringConvertEncodingToNSStringEncoding(cfEnc)
-                if let s = String(data: data, encoding: String.Encoding(rawValue: nsEnc)), !s.isEmpty {
-                    return s
-                }
-            }
+    nonisolated static func classify(_ response: HTTPURLResponse, html: String) -> SignStatus {
+        if response.statusCode == 401 { return .expired }
+        if (300...399).contains(response.statusCode),
+           let location = response.value(forHTTPHeaderField: "Location"),
+           let target = URL(string: location, relativeTo: response.url),
+           target.scheme == "https",
+           target.host == "iam.tongji.edu.cn" ||
+            (target.host == CookieHelper.canvasDomain && target.path.hasPrefix("/login")) {
+            return .expired
         }
-        return String(data: data, encoding: .utf8)
-            ?? String(data: data, encoding: .isoLatin1)
-            ?? ""
+        guard response.statusCode == 200 else { return .failure }
+        let text = html.replacingOccurrences(
+            of: #"(?is)<!--.*?-->|<(script|style|template|head)\b[^>]*>.*?</\1\s*>|<[^>]+>"#,
+            with: " ", options: .regularExpression
+        )
+        if text.contains("签到失败") { return .failure }
+        if ["签到成功", "已签过", "签到已完成"].contains(where: text.contains) { return .success }
+        if text.contains("统一身份认证") && html.lowercased().contains("<form") { return .expired }
+        return .failure
     }
 
     private nonisolated static func errorPlaceholder(error: Error) -> String {
@@ -546,6 +497,7 @@ private struct ResultWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = false
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.isOpaque = false
         wv.backgroundColor = .clear

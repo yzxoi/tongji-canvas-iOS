@@ -563,6 +563,8 @@ struct MainView: View {
         do {
             let (u, c) = try repo.importJSON(text)
             showToast("Imported \(u) identities" + (c > 0 ? ", \(c) groups" : ""))
+        } catch is SessionRepository.StorageError {
+            showToast("Import stopped. Keychain could not save a credential.")
         } catch {
             showToast("Invalid clipboard format")
         }

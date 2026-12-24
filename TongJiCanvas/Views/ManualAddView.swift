@@ -6,6 +6,7 @@ struct ManualAddView: View {
 
     @State private var displayName = ""
     @State private var accessToken = ""
+    @State private var saveFailed = false
 
     var body: some View {
         NavigationStack {
@@ -27,14 +28,21 @@ struct ManualAddView: View {
                 }
             }
             .navigationTitle("Paste Credential")
+            .alert("Keychain could not save the credential.", isPresented: $saveFailed) {
+                Button("OK", role: .cancel) {}
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Add") {
                         guard !displayName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                        repo.addOrUpdate(displayName: displayName, accessToken: accessToken.isEmpty ? nil : accessToken)
-                        dismiss()
+                        do {
+                            try repo.addOrUpdate(displayName: displayName, accessToken: accessToken.isEmpty ? nil : accessToken)
+                            dismiss()
+                        } catch {
+                            saveFailed = true
+                        }
                     }
                     .disabled(displayName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }

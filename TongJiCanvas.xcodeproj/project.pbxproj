@@ -28,6 +28,7 @@
 		8D63A739277AA967C53D77B7 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F993CC85621130EA4B0E6E9 /* AboutView.swift */; };
 		8FE4547CAED2602FCE274A09 /* CookieHelperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A8E8490E4A390FA08AA4503 /* CookieHelperTests.swift */; };
 		9AAA7AF97A88F000A22B73E7 /* TongJiCanvasApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9AF5FC7F66E60903E447244 /* TongJiCanvasApp.swift */; };
+		9D0DAB91DEB9DACCCB7E7D30 /* CanvasMobileRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48F714A4AC688F3E8902AF5A /* CanvasMobileRequest.swift */; };
 		A969FB44A0486F484E5B698B /* ScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F6778F75DB72559FA0B4D25 /* ScannerView.swift */; };
 		AA192A00FC0DCFB84D28112C /* AddCourseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820BE85A0AA45F716D740F02 /* AddCourseView.swift */; };
 		AB93CF1E046B8B3F405E2C9A /* Color+Hex.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4CDAF14DBDE7B02F70777C /* Color+Hex.swift */; };
@@ -54,6 +55,7 @@
 		3327EBC714B203EF57BFECB3 /* LoginViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginViewModel.swift; sourceTree = "<group>"; };
 		3C63887E4D60168C1BC4C091 /* SessionRepositoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRepositoryTests.swift; sourceTree = "<group>"; };
 		42B2E1D193CBB0E4F10F10FF /* SessionRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRepository.swift; sourceTree = "<group>"; };
+		48F714A4AC688F3E8902AF5A /* CanvasMobileRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasMobileRequest.swift; sourceTree = "<group>"; };
 		49320E0908A6C5D806B59E91 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		5AD172DADA0F9DCCBBCA36AA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		5F993CC85621130EA4B0E6E9 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
@@ -158,6 +160,7 @@
 			isa = PBXGroup;
 			children = (
 				D30CB8FC0884AF2D78F8C21A /* AVCaptureDevice+Zoom.swift */,
+				48F714A4AC688F3E8902AF5A /* CanvasMobileRequest.swift */,
 				73F2F31C5236FA0C25E5A2C4 /* CookieHelper.swift */,
 				A5F9FE2FCFC62FAB12444918 /* KeychainHelper.swift */,
 			);
@@ -287,6 +290,7 @@
 				8D63A739277AA967C53D77B7 /* AboutView.swift in Sources */,
 				AA192A00FC0DCFB84D28112C /* AddCourseView.swift in Sources */,
 				62A9952BA4047AD8AEDDB9BB /* BatchSignView.swift in Sources */,
+				9D0DAB91DEB9DACCCB7E7D30 /* CanvasMobileRequest.swift in Sources */,
 				AB93CF1E046B8B3F405E2C9A /* Color+Hex.swift in Sources */,
 				251796CB0F5A03789B343186 /* CookieHelper.swift in Sources */,
 				685648B77C25E67FEA47C68D /* Course.swift in Sources */,

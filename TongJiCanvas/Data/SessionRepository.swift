@@ -11,7 +11,12 @@ final class SessionRepository: ObservableObject {
     private let coursesKey  = "courses_v2"
     private let selectedKey = "selected_user_ids"
 
-    init() { load() }
+    private let saveCredential: (String, String) -> Bool
+
+    init(saveCredential: @escaping (String, String) -> Bool = KeychainHelper.save) {
+        self.saveCredential = saveCredential
+        load()
+    }
 
     // MARK: - Load / Save
 
@@ -38,38 +43,31 @@ final class SessionRepository: ObservableObject {
 
     // MARK: - Sessions
 
+    enum StorageError: Error { case credentialWriteFailed }
+
     @discardableResult
-    func addOrUpdate(displayName: String, accessToken: String?) -> UserSession {
-        let session: UserSession
-        if let idx = sessions.firstIndex(where: { $0.displayName == displayName }) {
-            sessions[idx].accessToken = accessToken
-            saveSessions()
-            session = sessions[idx]
-        } else {
-            let s = UserSession(displayName: displayName, accessToken: accessToken)
-            sessions.append(s)
-            saveSessions()
-            session = s
-        }
-        if let token = accessToken, !token.isEmpty {
-            KeychainHelper.save(key: session.id.uuidString, value: token)
-        } else {
-            KeychainHelper.delete(key: session.id.uuidString)
-        }
+    func addOrUpdate(displayName: String, accessToken: String?) throws -> UserSession {
+        let index = sessions.firstIndex { $0.displayName == displayName }
+        var session = index.map { sessions[$0] } ?? UserSession(displayName: displayName)
+        session.accessToken = accessToken
+        try persist(session, at: index)
         return session
     }
 
-    func update(_ session: UserSession) {
+    func update(_ session: UserSession) throws {
         guard let idx = sessions.firstIndex(where: { $0.id == session.id }) else { return }
-        sessions[idx] = session
-        saveSessions()
-        // Sync token to Keychain
+        try persist(session, at: idx)
+    }
+
+    private func persist(_ session: UserSession, at index: Int?) throws {
         let key = session.id.uuidString
         if let token = session.accessToken, !token.isEmpty {
-            KeychainHelper.save(key: key, value: token)
-        } else {
-            KeychainHelper.delete(key: key)
+            guard saveCredential(key, token) else { throw StorageError.credentialWriteFailed }
+        } else if !KeychainHelper.delete(key: key) {
+            throw StorageError.credentialWriteFailed
         }
+        if let index { sessions[index] = session } else { sessions.append(session) }
+        saveSessions()
     }
 
     func remove(sessionId: UUID) {
@@ -192,7 +190,7 @@ final class SessionRepository: ObservableObject {
                 let name = ((obj["displayName"] ?? obj["name"]) as? String ?? "").trimmingCharacters(in: .whitespaces)
                 let token = ((obj["accessToken"] ?? obj["token"]) as? String ?? "").trimmingCharacters(in: .whitespaces)
                 guard !name.isEmpty else { continue }
-                let s = addOrUpdate(displayName: name, accessToken: token.isEmpty ? nil : token)
+                let s = try addOrUpdate(displayName: name, accessToken: token.isEmpty ? nil : token)
                 nameToId[name] = s.id
                 importedUsers += 1
             }
@@ -228,7 +226,7 @@ final class SessionRepository: ObservableObject {
             let name = ((obj["displayName"] ?? obj["name"]) as? String ?? "").trimmingCharacters(in: .whitespaces)
             let token = ((obj["accessToken"] ?? obj["token"]) as? String ?? "").trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty else { continue }
-            addOrUpdate(displayName: name, accessToken: token.isEmpty ? nil : token)
+            try addOrUpdate(displayName: name, accessToken: token.isEmpty ? nil : token)
             imported += 1
         }
         return (imported, 0)
@@ -247,7 +245,7 @@ final class SessionRepository: ObservableObject {
         var imported = 0
         for (i, cookie) in lines.enumerated() {
             let displayName = "User \(i + 1)"
-            addOrUpdate(displayName: displayName, accessToken: cookie)
+            try addOrUpdate(displayName: displayName, accessToken: cookie)
             imported += 1
         }
         return (imported, 0)
