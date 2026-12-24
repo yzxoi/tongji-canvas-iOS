@@ -8,6 +8,7 @@ struct EditSessionView: View {
     @State private var displayName: String
     @State private var accessToken: String
     @State private var selectedGroupIds: Set<UUID>
+    @State private var saveFailed = false
 
     init(session: UserSession) {
         self.session = session
@@ -36,6 +37,9 @@ struct EditSessionView: View {
                 }
             }
             .navigationTitle("Edit Identity")
+            .alert("Keychain could not save the credential.", isPresented: $saveFailed) {
+                Button("OK", role: .cancel) {}
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
@@ -44,7 +48,12 @@ struct EditSessionView: View {
                         var updated = session
                         updated.displayName = displayName
                         updated.accessToken = accessToken.isEmpty ? nil : accessToken
-                        repo.update(updated)
+                        do {
+                            try repo.update(updated)
+                        } catch {
+                            saveFailed = true
+                            return
+                        }
                         for i in repo.courses.indices {
                             let cid = repo.courses[i].id
                             var course = repo.courses[i]

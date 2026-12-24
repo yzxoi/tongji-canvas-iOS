@@ -31,13 +31,17 @@ enum CookieHelper {
         }
     }
 
-    /// Collect all cookies for the Canvas domain from a data store.
-    @MainActor
-    static func captureCanvasCookies(from store: WKHTTPCookieStore) async -> String {
-        let all = await store.allCookies()
-        return all
-            .filter { $0.domain.contains(canvasDomain) || $0.domain.contains("tongji.edu.cn") }
-            .map { "\($0.name)=\($0.value)" }
-            .joined(separator: "; ")
+    static func isAttendanceURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == canvasDomain
+            && (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
+            && url.path == "/lms/mobile/forscan"
+    }
+
+    static func mobileSession(in cookies: [HTTPCookie]) -> String? {
+        guard let cookie = cookies.first(where: {
+            $0.domain == canvasDomain && $0.name == "_canvas_middle_session"
+                && $0.path == "/" && !$0.value.isEmpty && ($0.expiresDate ?? .distantFuture) > Date()
+        }) else { return nil }
+        return "\(cookie.name)=\(cookie.value)"
     }
 }

@@ -2,141 +2,162 @@ import SwiftUI
 import WebKit
 
 @MainActor
-final class LoginViewModel: NSObject, ObservableObject {
-    @Published var currentURL    = ""
+final class LoginViewModel: NSObject, ObservableObject, WKHTTPCookieStoreObserver {
+    @Published var currentURL = ""
     @Published var loginDetected = false
-    @Published var countdown     = 0
-    @Published var isMobileUA    = true
+    @Published var isMobileUA = true
     @Published var statusMessage = "Complete IAM authentication below. Cookies will be captured automatically."
 
+    // Always verify credentials against this fixed probe, never the scanned QR.
     let loginURL = URL(string: "https://canvas.tongji.edu.cn/lms/mobile/forscan?courseCode=2333&rollCallToken=2333")!
-
-    var webView: WKWebView?
+    weak var webView: WKWebView?
     var onSaved: () -> Void = {}
     var repo: SessionRepository?
 
-    private var countdownTask: Task<Void, Never>?
-    private var hasVisitedNonCanvas = false
+    private var verification: Task<Void, Never>?
+    private var candidates: [String] = []
+    private var entryAttempts = 0
+    private var generation = 0
 
-    let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.0.0 Mobile/15E148 Safari/604.1"
     let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-    var currentUA: String { isMobileUA ? mobileUA : desktopUA }
+    var currentUA: String { isMobileUA ? CanvasMobileRequest.mobileUA : desktopUA }
 
     func configureWebView(_ wv: WKWebView) {
+        stop()
         webView = wv
         wv.customUserAgent = currentUA
-        clearAndLoad()
+        entryAttempts = 0
+        loginDetected = false
+        wv.configuration.websiteDataStore.httpCookieStore.add(self)
+        loadProbe()
+    }
+
+    func stop() {
+        generation += 1
+        verification?.cancel()
+        webView?.configuration.websiteDataStore.httpCookieStore.remove(self)
+        webView?.stopLoading()
+        webView = nil
+        candidates.removeAll()
     }
 
     func switchUA(toMobile: Bool) {
         guard isMobileUA != toMobile else { return }
+        stop()
         isMobileUA = toMobile
-        guard let wv = webView else { return }
-        wv.customUserAgent = currentUA
-        loginDetected = false
-        countdown = 0
-        countdownTask?.cancel()
-        clearAndLoad()
     }
 
-    private func clearAndLoad() {
-        guard let wv = webView else { return }
-        hasVisitedNonCanvas = false
-        loginDetected = false
-        let store = wv.configuration.websiteDataStore.httpCookieStore
-        store.getAllCookies { [weak self, weak wv] cookies in
-            guard let self, let wv else { return }
-            let group = DispatchGroup()
-            for cookie in cookies {
-                group.enter()
-                store.delete(cookie) { group.leave() }
-            }
-            group.notify(queue: .main) {
-                wv.load(URLRequest(url: self.loginURL,
-                                   cachePolicy: .reloadIgnoringLocalAndRemoteCacheData))
-            }
+    private func loadProbe() {
+        entryAttempts += 1
+        statusMessage = "Complete IAM authentication below. Cookies will be captured automatically."
+        webView?.load(URLRequest(url: loginURL, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
+    // A subsequent error page can replace the cookie set during the redirect.
+    // Keep only short-lived, unverified candidates in this isolated login view.
+    func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        guard cookieStore === webView?.configuration.websiteDataStore.httpCookieStore else { return }
+        let version = generation
+        cookieStore.getAllCookies { [weak self] cookies in
+            guard let self, version == generation else { return }
+            remember(cookies)
         }
     }
 
-    func handleURLChange(_ url: URL) {
-        currentURL = url.absoluteString
-        let s = url.absoluteString
-
-        let isCanvas   = s.hasPrefix("https://canvas.tongji.edu.cn/")
-        let isAuthPage = s.contains("login") || s.contains("oauth2") ||
-                         s.contains("openid_connect") || s.contains("saml")
-
-        if !isCanvas || isAuthPage {
-            hasVisitedNonCanvas = true
-        }
-
-        if isCanvas && !isAuthPage && hasVisitedNonCanvas && !loginDetected {
-            loginDetected = true
-            startCountdown()
-        }
+    private func remember(_ cookies: [HTTPCookie]) {
+        guard let value = CookieHelper.mobileSession(in: cookies), candidates.last != value else { return }
+        candidates.append(value)
+        candidates = Array(candidates.suffix(3))
     }
 
-    private func startCountdown() {
-        statusMessage = ""
-        countdownTask = Task { @MainActor in
-            for i in stride(from: 1, through: 1, by: -1) {
-                guard !Task.isCancelled else { return }
-                countdown = i
-                statusMessage = "Authentication detected. Capturing credential in \(i)s..."
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
-            countdown = 0
-            statusMessage = "Extracting credential..."
-            await extractAndSave()
-        }
+    func navigationStarted(_ view: WKWebView) {
+        guard view === webView else { return }
+        verification?.cancel()
+        generation += 1
+        candidates.removeAll()
     }
 
-    private func extractAndSave() async {
-        guard let wv = webView, let repo = repo else { return }
-        let cookieString = await CookieHelper.captureCanvasCookies(
-            from: wv.configuration.websiteDataStore.httpCookieStore
-        )
-        guard !cookieString.isEmpty else {
-            statusMessage = "No credential found. Please try again."
-            loginDetected = false
-            hasVisitedNonCanvas = false
+    func finished(_ view: WKWebView, response: HTTPURLResponse?) {
+        guard view === webView, !loginDetected, let url = view.url else { return }
+        currentURL = url.host ?? ""
+        guard CookieHelper.isAttendanceURL(url) else { return }
+        verification?.cancel()
+        guard let response, response.url == url, [200, 404].contains(response.statusCode),
+              response.value(forHTTPHeaderField: "Retry-After") == nil else {
+            statusMessage = "Canvas could not verify this login. No changes saved."
             return
         }
-        let displayName = await extractUserInfo(from: wv)
-        repo.addOrUpdate(displayName: displayName, accessToken: cookieString)
-        onSaved()
+        statusMessage = "Verifying Canvas account…"
+        verification = Task { [weak self, weak view] in
+            guard let self, let view else { return }
+            let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+            guard !Task.isCancelled, view === webView, view.url == url else { return }
+            remember(cookies)
+            let rejected = response.statusCode == 404 ? CookieHelper.mobileSession(in: cookies) : nil
+            guard let token = Self.verificationToken(candidates: candidates, rejected: rejected) else {
+                // Keep a single interactive IAM navigation. Only reload the fixed anonymous
+                // entry page if there is no callback credential to verify.
+                if response.statusCode == 404, response.mimeType == "application/json",
+                   entryAttempts < CanvasMobileRequest.offsets.count,
+                   let body = try? await view.evaluateJavaScript("document.body.innerText") as? String,
+                   body.trimmingCharacters(in: .whitespacesAndNewlines) == "{}" {
+                    let offsets = CanvasMobileRequest.offsets
+                    guard !Task.isCancelled, entryAttempts > 0, entryAttempts < offsets.count else { return }
+                    try? await Task.sleep(for: offsets[entryAttempts] - offsets[entryAttempts - 1])
+                    guard !Task.isCancelled, view === webView, view.url == url else { return }
+                    loadProbe()
+                } else if !Task.isCancelled {
+                    statusMessage = "Canvas could not verify this login. No changes saved. Please try again."
+                }
+                return
+            }
+            let result = await verifiedIdentity(token: token)
+            guard !Task.isCancelled, view === webView, view.url == url else { return }
+            if let result, let repo {
+                do {
+                    try repo.addOrUpdate(displayName: result.name, accessToken: result.token)
+                } catch {
+                    statusMessage = "Login verified, but Keychain could not save the credential."
+                    return
+                }
+                loginDetected = true
+                candidates.removeAll()
+                onSaved()
+                return
+            }
+            statusMessage = "Canvas could not verify this login. No changes saved. Please try again."
+        }
     }
 
-    /// Extract student name and ID from the loaded response HTML.
-    /// Falls back to a timestamp-based ID if parsing fails.
-    private func extractUserInfo(from wv: WKWebView) async -> String {
-        let js = """
-        (function() {
-            const content = document.querySelector('.content.nomsg');
-            if (!content) return null;
-            const divs = content.querySelectorAll('div');
-            var sid = '', name = '';
-            divs.forEach(function(div) {
-                var text = div.textContent.trim();
-                if (text.indexOf('学号/工号：') === 0) sid = text.split('：')[1].trim();
-                if (text.indexOf('签到人员：') === 0) name = text.split('：')[1].trim();
-            });
-            if (!name && !sid) return null;
-            return JSON.stringify({sid: sid, name: name});
-        })()
-        """
-        do {
-            let result = try await wv.evaluateJavaScript(js)
-            guard let json = result as? String,
-                  let data = json.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String]
-            else { return "id_\(Int(Date().timeIntervalSince1970))" }
-            var parts: [String] = []
-            if let name = obj["name"], !name.isEmpty { parts.append(name) }
-            if let sid = obj["sid"], !sid.isEmpty { parts.append(sid) }
-            return parts.isEmpty ? "id_\(Int(Date().timeIntervalSince1970))" : parts.joined(separator: "_")
-        } catch {
-            return "id_\(Int(Date().timeIntervalSince1970))"
+    static func verificationToken(candidates: [String], rejected: String?) -> String? {
+        // Pin the latest eligible cookie for the entire race. Never mix identities.
+        candidates.last { $0 != rejected }
+    }
+
+    func verifiedIdentity(
+        token: String, send: @escaping CanvasMobileRequest.Transport = CanvasMobileRequest.send
+    ) async -> (name: String, token: String)? {
+        var request = URLRequest(url: loginURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+                                 timeoutInterval: 5)
+        request.setValue(currentUA, forHTTPHeaderField: "User-Agent")
+        request.setValue(token, forHTTPHeaderField: "Cookie")
+        guard let reply = try? await CanvasMobileRequest.firstOK(request, send: send, accepts: {
+            Self.identity(in: $0.html) != nil
+        }), let name = Self.identity(in: reply.html) else { return nil }
+        return (name, token)
+    }
+
+    nonisolated static func identity(in html: String) -> String? {
+        guard html.contains("content nomsg") else { return nil }
+        func field(_ label: String) -> String? {
+            let pattern = #"<div\b[^>]*>\s*"# + label + #"\s*[:：]\s*([^<]+)</div>"#
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+                  let range = Range(match.range(at: 1), in: html) else { return nil }
+            let value = html[range].trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
         }
+        guard let name = field("签到人员"), let id = field("学号/工号") else { return nil }
+        return "\(name)_\(id)"
     }
 }

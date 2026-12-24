@@ -9,7 +9,7 @@
 [![Xcode](https://img.shields.io/badge/Xcode-16.0%2B-147EFB?logo=xcode)](https://developer.apple.com/xcode)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-A Swift 6 iOS app that fans out *N* authenticated HTTP requests to Tongji University's Canvas LMS attendance endpoint — one cookie per account, all in flight at the same time — so an arbitrary number of identities can sign in in essentially constant wall time. The conventional approach (a single shared cookie jar that must be mutated between requests) collapses on this workload; this project explores what happens when you walk away from that abstraction entirely.
+A Swift 6 iOS app for Tongji Canvas. Each selected identity uses its own session cookie. Scan submissions and login verification use up to five staggered requests to handle intermittent empty HTTP 404 responses.
 
 ---
 
@@ -41,13 +41,9 @@ A Swift 6 iOS app that fans out *N* authenticated HTTP requests to Tongji Univer
 
 ## Abstract
 
-This project investigates a practical concurrency problem in HTTP client design: **how to fan out authenticated requests to a single origin while maintaining per-identity cookie isolation, without serialising through shared mutable state.**
+The mobile endpoint (`/lms/mobile/forscan`) uses the `_canvas_middle_session` cookie. Identical requests with a fixed cookie can return a valid page or an HTTP 404 containing `{}`. Consecutive 404s are possible.
 
-The Tongji University Canvas LMS exposes an attendance endpoint (`/lms/mobile/forscan`) that identifies the submitter solely by a session cookie (`_canvas_middle_session`). Submitting attendance for *N* accounts therefore requires *N* authenticated HTTP GET requests, each carrying a distinct cookie — a textbook fan-out pattern that conventional HTTP client architecture handles poorly.
-
-The reference Android implementation (`TongJi_Canvas`) works around Android's process-wide `CookieManager` by serialising per-user requests: flush → set → send → repeat. Correct, but O(*N*) in wall time.
-
-This project explores an alternative: **use ephemeral `URLSession` instances configured to bypass shared cookie storage entirely**, injecting credentials as explicit `Cookie` headers per request. The result is true task-level parallelism under Swift 6 structured concurrency — all *N* accounts sign concurrently in O(1) wall time, bounded only by the server's connection limits.
+Each request sets its own Cookie header on a shared ephemeral `URLSession` with automatic cookie handling disabled. Swift task groups run the selected identities concurrently. The client can schedule up to five requests per identity, subject to connection limits and server response times.
 
 Built for research, testing, and educational purposes.
 
@@ -104,6 +100,7 @@ TongJiCanvas/
 ├── Extensions/
 │   └── Color+Hex.swift            # Hex initialiser + Palette / Radius / Spacing tokens
 ├── Utils/
+│   ├── CanvasMobileRequest.swift  # Staggered requests and redirect policy
 │   ├── CookieHelper.swift         # Cookie string ↔ HTTPCookie conversion
 │   ├── KeychainHelper.swift       # SecItem wrapper; kSecAttrAccessibleWhenUnlockedThisDeviceOnly
 │   └── AVCaptureDevice+Zoom.swift # Static + dynamic zoom helpers (ported from CodeScanner, MIT)
@@ -113,7 +110,7 @@ TongJiCanvas/
 └── Views/
     ├── MainView.swift             # Roster, course cards, fan-out dock, theme toggle
     ├── LoginView.swift            # IAM OAuth2 WebView shell
-    ├── LoginViewModel.swift       # Cookie capture state machine + countdown
+    ├── LoginViewModel.swift       # Mobile session validation
     ├── ManualAddView.swift        # Raw cookie paste import
     ├── EditSessionView.swift      # Identity editor (display name, token, group membership)
     ├── AddCourseView.swift        # Course creation
@@ -138,8 +135,9 @@ TongJiCanvasTests/
 
 static let urlSession: URLSession = {
     let config = URLSessionConfiguration.ephemeral
-    config.httpShouldSetCookies = false       // never write to shared store
-    config.httpCookieAcceptPolicy = .never    // never read from shared store
+    config.httpCookieStorage = nil
+    config.httpShouldSetCookies = false
+    config.httpCookieAcceptPolicy = .never
     config.httpMaximumConnectionsPerHost = 8  // reuse TCP for fan-out
     return URLSession(configuration: config)
 }()
@@ -159,7 +157,7 @@ final class BatchSignViewModel: ObservableObject {
         url: URL, cookieValue: String
     ) async -> SignResult { ... }
 
-    // Coordination: on-actor, sequential by design
+    // Coordinate independent identities on the main actor
     private func signAll() async {
         await withTaskGroup(of: Void.self) { group in
             for session in sessions {
@@ -172,7 +170,7 @@ final class BatchSignViewModel: ObservableObject {
 }
 ```
 
-The `nonisolated static` network path runs on Swift's cooperative thread pool. Status updates (`@Published` mutations) are dispatched back to `@MainActor`. This separation ensures:
+The network path runs off the main actor. The view model coordinates the results.
 
 1. **Network I/O never blocks the main thread.**
 2. **Status updates are data-race–free.** (All `@Published` writes happen on `@MainActor`.)
@@ -187,15 +185,28 @@ User logs in (WKWebView)
 WKHTTPCookieStoreObserver detects _canvas_middle_session
        │
        ▼
-Cookie string captured via CookieHelper.captureCanvasCookies()
+Fixed login probe verifies both name and ID before saving
        │
        ▼
 Stored in Keychain (kSecClassGenericPassword, scoped to session UUID)
        │  ┌─ UserDefaults:   displayName, UUID, course membership (metadata only)
        │  └─ Keychain:       accessToken (sensitive)
        ▼
-At sign-in time: KeychainHelper.read(key: sessionId) → Cookie header on URLRequest
+On app launch, SessionRepository restores each credential from Keychain.
+At scan time, the app sets the Cookie header for that identity's request.
 ```
+
+Login uses one interactive WebKit session in an isolated store. An empty JSON 404 on the initial login page can trigger up to four sequential reloads of the fixed login URL. The app keeps recent mobile cookies in memory for the current navigation, excludes the value from a 404 landing page and verifies one candidate. It saves that credential only after the response contains both a name and an ID.
+
+Keychain updates replace an existing value in place. The app publishes the new identity only after the write succeeds. If an import stops on a write error, earlier successful entries remain saved. A stored cookie can survive an app restart. Canvas determines how long the session is valid.
+
+### Staggered requests
+
+Scan submissions and post-login verification use the same schedule. Five attempts can start at 0, 50, 150, 350 and 750 ms. Each keeps the original Cookie header and HTTPS Canvas URL. Automatic redirects and cookie updates are disabled.
+
+- The first confirmed result wins. A scan must show a visible success or already-signed message. Verification requires a complete identity.
+- An empty JSON 404 with no `Retry-After` header leaves the schedule running. Other failures stop new attempts. In-flight requests can still confirm success.
+- Cancellation stops pending work. **Multiple submissions can reach the server** before the client sees a successful response. The client cannot undo those submissions or guarantee exactly-once delivery.
 
 ### Design System
 
@@ -218,15 +229,16 @@ UI surfaces flow from a small set of tokens declared in `Extensions/Color+Hex.sw
 
 ## Test Suite
 
-48 tests across 5 suites, all passing under Swift Testing with `ENABLE_TESTABILITY = YES`.
+64 tests across 6 suites, all passing under Swift Testing with `ENABLE_TESTABILITY = YES`.
 
 | Suite | Count | Coverage |
 |---|---|---|
-| `BatchSignViewModelTests` | 13 | Progress computation, counts, `hasActiveSigning`, `toggleExpanded`, `SignStatus` labels/icons |
+| `BatchSignViewModelTests` | 12 | Progress computation, counts, `hasActiveSigning`, `toggleExpanded`, `SignStatus` labels/icons |
+| `CanvasResponseTests`     | 14 | Session verification, overlapping attempts, cancellation, 404s, redirects and destination checks |
 | `CookieHelperTests`       |  9 | Single / multiple / empty / equals-in-value parsing, custom domain, real-world cookie string |
-| `UserSessionTests`        |  5 | UUID generation, `hasCredentials`, Codable round-trip (token exclusion verified), `Equatable` |
-| `SessionRepositoryTests`  | 16 | Full CRUD, Keychain survival across repo reload, nil-token clears Keychain, import / export round-trip, `selectedIds` persistence |
-| `KeychainHelperTests`     |  7 | `SecItemAdd` / `CopyMatching` / `Delete`, overwrite, empty value, special characters, `deleteAll` |
+| `UserSessionTests`        |  6 | UUID generation, `hasCredentials`, Codable round-trip (token exclusion verified), `Equatable` |
+| `SessionRepositoryTests`  | 16 | CRUD, reload, credential write failures, nil-token removal, import / export round-trip, `selectedIds` persistence |
+| `KeychainHelperTests`     |  7 | `SecItemAdd` / `Update` / `CopyMatching` / `Delete`, overwrite, empty value, special characters, `deleteAll` |
 
 `SessionRepositoryTests` is annotated `@Suite(.serialized)` to prevent concurrent `UserDefaults` mutation. `KeychainHelperTests` uses per-case UUID-scoped keys for full concurrency safety.
 
