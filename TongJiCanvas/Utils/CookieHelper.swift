@@ -31,10 +31,19 @@ enum CookieHelper {
         }
     }
 
-    static func isAttendanceURL(_ url: URL) -> Bool {
+    private static func isCanvasOrigin(_ url: URL) -> Bool {
         url.scheme?.lowercased() == "https" && url.host?.lowercased() == canvasDomain
             && (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
-            && url.path == "/lms/mobile/forscan"
+    }
+
+    static func isLoginLandingURL(_ url: URL) -> Bool {
+        let encodedPath = url.path(percentEncoded: true)
+        return isCanvasOrigin(url)
+            && (encodedPath == "/lms/mobile/forscan" || encodedPath == "/lms/mobile/forscan/")
+    }
+
+    static func isAttendanceURL(_ url: URL) -> Bool {
+        isCanvasOrigin(url)
     }
 
     static func mobileSession(in cookies: [HTTPCookie]) -> String? {

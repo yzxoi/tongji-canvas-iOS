@@ -53,7 +53,9 @@ A Swift 6 iOS app for Tongji Canvas. Each selected identity uses its own session
 
 ## Abstract
 
-The mobile endpoint (`/lms/mobile/forscan`) uses the `_canvas_middle_session` cookie. Identical requests with a fixed cookie can return a valid page or an HTTP 404 containing `{}`. Consecutive 404s are possible.
+Login and identity verification use a fixed `/lms/mobile/forscan` URL with the three-part token `2233_NORMAL_2233`. The previous single-part token could produce intermittent HTTP 404 responses containing `{}` even with a valid `_canvas_middle_session` cookie.
+
+Scans accept any HTTPS URL on `https://canvas.tongji.edu.cn` (default port 443, without userinfo), without restricting the subpath, so standard (`forscan`), free attendance (`drop_session2`), and future attendance routes all work. The app sends the scanned URL with its original query parameters. Only `/lms/mobile/forscan` can trigger verification in the login WebView.
 
 Each request sets its own Cookie header on a shared ephemeral `URLSession` with automatic cookie handling disabled. Swift task groups run the selected identities concurrently. The client can schedule up to five requests per identity, subject to connection limits and server response times.
 
@@ -241,12 +243,13 @@ UI surfaces flow from a small set of tokens declared in `Extensions/Color+Hex.sw
 
 ## Test Suite
 
-67 tests across 6 suites, all passing under Swift Testing with `ENABLE_TESTABILITY = YES`.
+79 tests across 7 suites under Swift Testing with `ENABLE_TESTABILITY = YES`.
 
 | Suite | Count | Coverage |
 |---|---|---|
 | `BatchSignViewModelTests` | 12 | Progress computation, counts, `hasActiveSigning`, `toggleExpanded`, `SignStatus` labels/icons |
-| `CanvasResponseTests`     | 16 | Callback preservation, HTML character references, session verification, overlapping attempts, cancellation, 404s, redirects and destination checks |
+| `CanvasResponseTests`     | 18 | Login probe, callback preservation, identity parsing, QR paths and query preservation, overlapping attempts, cancellation, 404s, redirects and destination checks |
+| `AdaptiveLayoutTests`     | 10 | Phone and foldable layouts, hinge placement and scanner overlay bounds |
 | `CookieHelperTests`       |  9 | Single / multiple / empty / equals-in-value parsing, custom domain, real-world cookie string |
 | `UserSessionTests`        |  6 | UUID generation, `hasCredentials`, Codable round-trip (token exclusion verified), `Equatable` |
 | `SessionRepositoryTests`  | 17 | CRUD, identity refresh and course membership, reload, credential write failures, nil-token removal, import / export round-trip, `selectedIds` persistence |

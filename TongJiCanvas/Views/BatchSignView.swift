@@ -172,8 +172,11 @@ final class BatchSignViewModel: ObservableObject {
             of: #"(?is)<!--.*?-->|<(script|style|template|head)\b[^>]*>.*?</\1\s*>|<[^>]+>"#,
             with: " ", options: .regularExpression
         )
+        if ["已签过", "已签到过", "已经签到", "重复签到"].contains(where: text.contains) {
+            return .success
+        }
         if text.contains("签到失败") { return .failure }
-        if ["签到成功", "已签过", "签到已完成"].contains(where: text.contains) { return .success }
+        if ["签到成功", "签到已完成"].contains(where: text.contains) { return .success }
         if text.contains("统一身份认证") && html.lowercased().contains("<form") { return .expired }
         return .failure
     }

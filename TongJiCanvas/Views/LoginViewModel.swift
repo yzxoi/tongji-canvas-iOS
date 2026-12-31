@@ -9,7 +9,7 @@ final class LoginViewModel: ObservableObject {
     @Published var statusMessage = "Complete IAM authentication below. Cookies will be captured automatically."
 
     // Always verify credentials against this fixed probe, never the scanned QR.
-    let loginURL = URL(string: "https://canvas.tongji.edu.cn/lms/mobile/forscan?courseCode=2333&rollCallToken=2333")!
+    let loginURL = URL(string: "https://canvas.tongji.edu.cn/lms/mobile/forscan?courseCode=2233&rollCallToken=2233_NORMAL_2233")!
     weak var webView: WKWebView?
     var onSaved: () -> Void = {}
     var repo: SessionRepository?
@@ -65,7 +65,7 @@ final class LoginViewModel: ObservableObject {
             loadingEntry = false
             return
         }
-        guard let url, CookieHelper.isAttendanceURL(url) else { return }
+        guard let url, CookieHelper.isLoginLandingURL(url) else { return }
         let version = generation
         let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
         guard version == generation, view === webView else { return }
@@ -75,7 +75,7 @@ final class LoginViewModel: ObservableObject {
     func finished(_ view: WKWebView, response: HTTPURLResponse?) {
         guard view === webView, !loginDetected, let url = view.url else { return }
         currentURL = url.host ?? ""
-        guard CookieHelper.isAttendanceURL(url) else { return }
+        guard CookieHelper.isLoginLandingURL(url) else { return }
         verification?.cancel()
         guard let response, response.url == url, [200, 404].contains(response.statusCode),
               response.value(forHTTPHeaderField: "Retry-After") == nil else {
