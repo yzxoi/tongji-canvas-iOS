@@ -55,7 +55,7 @@ A Swift 6 iOS app for Tongji Canvas. Each selected identity uses its own session
 
 Login and identity verification use a fixed `/lms/mobile/forscan` URL with the three-part token `2233_NORMAL_2233`. The previous single-part token could produce intermittent HTTP 404 responses containing `{}` even with a valid `_canvas_middle_session` cookie.
 
-Scans accept `/lms/mobile/forscan` and `/lms/mobile/drop_session2` on `https://canvas.tongji.edu.cn`, with or without a trailing slash. The app sends the scanned URL with its original query parameters. Only `forscan` can trigger verification in the login WebView.
+Scans accept any HTTPS URL on `https://canvas.tongji.edu.cn` (default port 443, without userinfo), without restricting the subpath, so standard (`forscan`), free attendance (`drop_session2`), and future attendance routes all work. The app sends the scanned URL with its original query parameters. Only `/lms/mobile/forscan` can trigger verification in the login WebView.
 
 Each request sets its own Cookie header on a shared ephemeral `URLSession` with automatic cookie handling disabled. Swift task groups run the selected identities concurrently. The client can schedule up to five requests per identity, subject to connection limits and server response times.
 
