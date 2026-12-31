@@ -18,6 +18,7 @@
 		62A9952BA4047AD8AEDDB9BB /* BatchSignView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A5209B647B49289C80BDFFF /* BatchSignView.swift */; };
 		646A8530F9EBAAF2114CCB4B /* EditCourseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A45237AEB7561F97F73C02B8 /* EditCourseView.swift */; };
 		64D28A5E245342FB16BC1241 /* UserSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E740D56EB8EE71D00869E6D /* UserSession.swift */; };
+		674061D595DBDCD4B77DDF76 /* AdaptiveLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 259FA0252245F5285E104611 /* AdaptiveLayout.swift */; };
 		685648B77C25E67FEA47C68D /* Course.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFFDF2800632FC446A3C9204 /* Course.swift */; };
 		6AEE50BDEF6DCE3A1515625C /* WebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBBA882C28E46EB67DD6E051 /* WebView.swift */; };
 		6DE2E17895143041AB65A0DB /* SessionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0988BFC771FEB7B61F1B5592 /* SessionCard.swift */; };
@@ -29,6 +30,7 @@
 		8FE4547CAED2602FCE274A09 /* CookieHelperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A8E8490E4A390FA08AA4503 /* CookieHelperTests.swift */; };
 		9AAA7AF97A88F000A22B73E7 /* TongJiCanvasApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9AF5FC7F66E60903E447244 /* TongJiCanvasApp.swift */; };
 		9D0DAB91DEB9DACCCB7E7D30 /* CanvasMobileRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48F714A4AC688F3E8902AF5A /* CanvasMobileRequest.swift */; };
+		A01DBDFD494C2641AF258D75 /* AdaptiveLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E634695CAD55D812EFF9D59F /* AdaptiveLayoutTests.swift */; };
 		A969FB44A0486F484E5B698B /* ScannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F6778F75DB72559FA0B4D25 /* ScannerView.swift */; };
 		AA192A00FC0DCFB84D28112C /* AddCourseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820BE85A0AA45F716D740F02 /* AddCourseView.swift */; };
 		AB93CF1E046B8B3F405E2C9A /* Color+Hex.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA4CDAF14DBDE7B02F70777C /* Color+Hex.swift */; };
@@ -51,6 +53,7 @@
 		082F809C0EC2E5DE2D73B434 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
 		0988BFC771FEB7B61F1B5592 /* SessionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionCard.swift; sourceTree = "<group>"; };
 		11CF04CA218B9122E0AA9EFD /* KeychainHelperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainHelperTests.swift; sourceTree = "<group>"; };
+		259FA0252245F5285E104611 /* AdaptiveLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveLayout.swift; sourceTree = "<group>"; };
 		2A5209B647B49289C80BDFFF /* BatchSignView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchSignView.swift; sourceTree = "<group>"; };
 		3327EBC714B203EF57BFECB3 /* LoginViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginViewModel.swift; sourceTree = "<group>"; };
 		3C63887E4D60168C1BC4C091 /* SessionRepositoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRepositoryTests.swift; sourceTree = "<group>"; };
@@ -77,6 +80,7 @@
 		CCC84A3109F33065D8B44942 /* ManualAddView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManualAddView.swift; sourceTree = "<group>"; };
 		D30CB8FC0884AF2D78F8C21A /* AVCaptureDevice+Zoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AVCaptureDevice+Zoom.swift"; sourceTree = "<group>"; };
 		DA4CDAF14DBDE7B02F70777C /* Color+Hex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Color+Hex.swift"; sourceTree = "<group>"; };
+		E634695CAD55D812EFF9D59F /* AdaptiveLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveLayoutTests.swift; sourceTree = "<group>"; };
 		E9AF5FC7F66E60903E447244 /* TongJiCanvasApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TongJiCanvasApp.swift; sourceTree = "<group>"; };
 		F4E5EC2F0656887F696CB32A /* TongJiCanvas.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TongJiCanvas.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F624041DC5828033F0EBB8F4 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
@@ -121,6 +125,7 @@
 		3D28D0D326F83DE28EBF2973 /* Extensions */ = {
 			isa = PBXGroup;
 			children = (
+				259FA0252245F5285E104611 /* AdaptiveLayout.swift */,
 				DA4CDAF14DBDE7B02F70777C /* Color+Hex.swift */,
 			);
 			path = Extensions;
@@ -138,6 +143,7 @@
 		814A9FFA7AD7A979B5DEAB4B /* TongJiCanvasTests */ = {
 			isa = PBXGroup;
 			children = (
+				E634695CAD55D812EFF9D59F /* AdaptiveLayoutTests.swift */,
 				64FF1AC2E49D08BC4857E2C9 /* BatchSignViewModelTests.swift */,
 				6A8E8490E4A390FA08AA4503 /* CookieHelperTests.swift */,
 				11CF04CA218B9122E0AA9EFD /* KeychainHelperTests.swift */,
@@ -288,6 +294,7 @@
 			files = (
 				8575DD7C7D495E3A127F222D /* AVCaptureDevice+Zoom.swift in Sources */,
 				8D63A739277AA967C53D77B7 /* AboutView.swift in Sources */,
+				674061D595DBDCD4B77DDF76 /* AdaptiveLayout.swift in Sources */,
 				AA192A00FC0DCFB84D28112C /* AddCourseView.swift in Sources */,
 				62A9952BA4047AD8AEDDB9BB /* BatchSignView.swift in Sources */,
 				9D0DAB91DEB9DACCCB7E7D30 /* CanvasMobileRequest.swift in Sources */,
@@ -314,6 +321,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A01DBDFD494C2641AF258D75 /* AdaptiveLayoutTests.swift in Sources */,
 				3EF6B40427EC3A844D0EDB7A /* BatchSignViewModelTests.swift in Sources */,
 				8FE4547CAED2602FCE274A09 /* CookieHelperTests.swift in Sources */,
 				727E50D7D0180DCBE6BB0316 /* KeychainHelperTests.swift in Sources */,

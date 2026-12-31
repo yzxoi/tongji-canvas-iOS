@@ -40,10 +40,12 @@ targets:
           UIApplicationSupportsMultipleScenes: false
           UISceneConfigurations: {}
         ITSAppUsesNonExemptEncryption: false
-        # iPhone: portrait only
+        # iPhone & iPhone Duo (idiom = phone): support all orientations so unfolded landscape works natively
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # iPad: all four orientations required for multitasking (App Store rule)
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait

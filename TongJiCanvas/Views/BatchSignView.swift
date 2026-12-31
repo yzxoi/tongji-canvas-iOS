@@ -16,7 +16,7 @@ enum SignStatus {
     }
     var color: Color {
         switch self {
-        case .signing: Color(hex: 0x7C3AED)
+        case .signing: .accentColor
         case .success: .green
         case .failure: .red
         case .expired: .orange
@@ -207,8 +207,11 @@ struct BatchSignView: View {
 
     @EnvironmentObject var repo: SessionRepository
     @Environment(\.dismiss) var dismiss
+    @Environment(\.m3) private var m3
+    @Environment(\.adaptiveLayout) private var layout
     @StateObject private var vm: BatchSignViewModel
     @State private var showBackConfirm = false
+    @State private var inspectedSessionId: UUID? = nil
 
     init(attendanceURL: URL, selectedIds: Set<UUID>) {
         self.attendanceURL = attendanceURL
@@ -220,29 +223,52 @@ struct BatchSignView: View {
         repo.sessions.filter { selectedIds.contains($0.id) }
     }
 
-    var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 16) {
-                summaryCard
-
-                if let summary = vm.errorSummary, vm.allComplete {
-                    errorSummaryCard(summary)
-                }
-
-                ForEach(selectedSessions) { session in
-                    sessionCard(session)
-                }
-            }
-            .padding(16)
+    private var failedSessions: [UserSession] {
+        selectedSessions.filter {
+            let s = vm.statuses[$0.id]
+            return s == .failure || s == .expired
         }
+    }
+
+    private var activeInspectedSession: UserSession? {
+        if let id = inspectedSessionId,
+           let match = selectedSessions.first(where: { $0.id == id }) {
+            return match
+        }
+        return failedSessions.first
+            ?? selectedSessions.first(where: { vm.resultHTML[$0.id] != nil })
+            ?? selectedSessions.first
+    }
+
+    var body: some View {
+        Group {
+            if layout.tier == .expandedLandscape {
+                masterDetailBody
+            } else {
+                singleColumnBody
+            }
+        }
+        .background(m3.surface.ignoresSafeArea())
+        .toolbar(.visible, for: .navigationBar)
+        .preferHorizontalBarsOnCoverDisplay()
         .navigationTitle("Multiplexer")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(vm.hasActiveSigning)
         .interactiveDismissDisabled(vm.hasActiveSigning)
         .toolbar {
             if vm.hasActiveSigning {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Back") { showBackConfirm = true }
+                }
+            }
+            if vm.allComplete && !failedSessions.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Retry failed") {
+                        for session in failedSessions {
+                            vm.retry(session: session)
+                        }
+                    }
+                    .fontWeight(.semibold)
                 }
             }
         }
@@ -255,233 +281,454 @@ struct BatchSignView: View {
         .onAppear { vm.start(sessions: selectedSessions) }
     }
 
-    // MARK: - Summary card
+    // MARK: - Single-column layout (Compact & Expanded Portrait)
 
-    private var summaryCard: some View {
+    private var singleColumnBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                summaryCard(showURLStrip: true)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Results")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(m3.onSurfaceVariant)
+                        .padding(.leading, 4)
+
+                    VStack(spacing: 3) {
+                        ForEach(Array(selectedSessions.enumerated()), id: \.element.id) { index, session in
+                            sessionRow(session, index: index, total: selectedSessions.count)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: layout.tier == .expandedPortrait ? 640 : .infinity)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, layout.horizontalPadding)
+            .padding(.top, 12)
+            .padding(.bottom, 32)
+        }
+    }
+
+    // MARK: - Master-Detail layout (Unfolded Landscape / iPad Landscape)
+
+    private var masterDetailBody: some View {
+        GeometryReader { geo in
+            let leftWidth = layout.leftPaneWidth(for: geo.size.width)
+            let gutter = layout.verticalSplitGutter
+
+            HStack(alignment: .top, spacing: gutter) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        summaryCard(showURLStrip: false)
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Results")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(m3.onSurfaceVariant)
+                                .padding(.leading, 4)
+
+                            VStack(spacing: 3) {
+                                ForEach(Array(selectedSessions.enumerated()), id: \.element.id) { index, session in
+                                    masterSessionRow(session, index: index, total: selectedSessions.count)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.leading, layout.horizontalPadding)
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
+                }
+                .scrollIndicators(.hidden)
+                .frame(width: leftWidth)
+
+                inspectorPane
+                    .padding(.trailing, layout.horizontalPadding)
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func masterSessionRow(_ session: UserSession, index: Int, total: Int) -> some View {
+        let status = vm.statuses[session.id] ?? .signing
+        let isFocused = activeInspectedSession?.id == session.id
+        let shape = M3SegmentedShape.shape(index: index, total: total)
+
+        return Button {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                inspectedSessionId = session.id
+            }
+        } label: {
+            HStack(spacing: 14) {
+                statusBadge(status)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.displayName)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(isFocused ? m3.onPrimaryContainer : m3.onSurface)
+                        .lineLimit(1)
+                    Text(statusDetail(status))
+                        .font(.caption)
+                        .foregroundStyle(statusTextColor(status))
+                }
+
+                Spacer(minLength: 8)
+
+                if isFocused {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(m3.primary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isFocused ? m3.primaryContainer : m3.surfaceContainer, in: shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .animation(.spring(response: 0.25, dampingFraction: 0.82), value: isFocused)
+    }
+
+    private var inspectorPane: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let session = activeInspectedSession {
+                let status = vm.statuses[session.id] ?? .signing
+
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(session.displayName)
+                            .font(.system(size: 18, weight: .semibold, design: .rounded))
+                            .foregroundStyle(m3.onSurface)
+                            .lineLimit(1)
+                        Text(statusDetail(status))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(statusTextColor(status))
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if status == .failure || status == .expired {
+                        Button {
+                            vm.retry(session: session)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption.weight(.bold))
+                                Text("Retry")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(status == .expired ? m3.onWarningContainer : m3.onErrorContainer)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(
+                                status == .expired ? m3.warningContainer : m3.errorContainer,
+                                in: Capsule()
+                            )
+                        }
+                        .buttonStyle(PressableButtonStyle())
+                    }
+                }
+
+                if let html = vm.resultHTML[session.id] {
+                    ResultWebView(html: html, baseURL: attendanceURL)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else {
+                    VStack(spacing: 12) {
+                        if status == .signing {
+                            ProgressView()
+                                .tint(m3.primary)
+                            Text("Waiting for Canvas response…")
+                                .font(.subheadline)
+                                .foregroundStyle(m3.onSurfaceVariant)
+                        } else {
+                            Image(systemName: "doc.text")
+                                .font(.title2)
+                                .foregroundStyle(m3.onSurfaceVariant)
+                            Text("No response preview available")
+                                .font(.subheadline)
+                                .foregroundStyle(m3.onSurfaceVariant)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(m3.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+
+                HStack(spacing: 8) {
+                    Image(systemName: "link")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(m3.onSurfaceVariant)
+                    Text(attendanceURL.absoluteString)
+                        .font(.caption)
+                        .foregroundStyle(m3.onSurfaceVariant)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(m3.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else {
+                Text("Select an identity to inspect its response.")
+                    .font(.subheadline)
+                    .foregroundStyle(m3.onSurfaceVariant)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(m3.surfaceContainer, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    // MARK: - Summary tonal card
+
+    private func summaryCard(showURLStrip: Bool) -> some View {
         let isComplete = vm.progress >= 1.0
         let total      = selectedSessions.count
-        return VStack(alignment: .leading, spacing: Spacing.lg) {
-            HStack(alignment: .center, spacing: Spacing.lg) {
-                progressRing(isComplete: isComplete)
+        let pending    = max(0, total - vm.successCount - vm.failureCount)
 
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(isComplete ? "Fan-out Complete" : "Fan-out in Progress")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Text("\(Int(vm.progress * 100))% · \(total - vm.successCount - vm.failureCount) pending")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+        let accentFill: Color = {
+            if !isComplete { return m3.primary }
+            if vm.failureCount == 0 { return m3.success }
+            return vm.successCount > 0 ? m3.warning : m3.error
+        }()
+
+        let badgeBg: Color = {
+            if !isComplete { return m3.primaryContainer }
+            if vm.failureCount == 0 { return m3.successContainer }
+            return vm.successCount > 0 ? m3.warningContainer : m3.errorContainer
+        }()
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(badgeBg)
+                        .frame(width: 44, height: 44)
+                    if !isComplete {
+                        ProgressView()
+                            .tint(m3.primary)
+                    } else {
+                        Image(systemName: vm.failureCount == 0 ? "checkmark" : "exclamationmark")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(accentFill)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
                 }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(summaryTitle(isComplete: isComplete))
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(m3.onSurface)
+                    Text(summarySubtitle(isComplete: isComplete, pending: pending))
+                        .font(.caption)
+                        .foregroundStyle(m3.onSurfaceVariant)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+
                 Spacer()
-            }
 
-            HStack(spacing: Spacing.sm) {
-                statTile(label: "Total", value: total, color: .secondary)
-                statTile(label: "OK", value: vm.successCount, color: .green)
-                statTile(label: "Fail", value: vm.failureCount, color: vm.failureCount > 0 ? .red : .secondary)
-            }
-
-            Label(attendanceURL.absoluteString, systemImage: "link")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, Spacing.md)
-                .padding(.vertical, Spacing.sm)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: Radius.inner))
-        }
-        .padding(Spacing.xl)
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-    }
-
-    /// Circular progress ring; turns green at completion.
-    private func progressRing(isComplete: Bool) -> some View {
-        let ringColor: Color = isComplete ? .green : Palette.accent
-        return ZStack {
-            Circle()
-                .stroke(ringColor.opacity(0.15), lineWidth: 8)
-            Circle()
-                .trim(from: 0, to: max(vm.progress, 0.001))
-                .stroke(ringColor, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(.easeOut(duration: 0.3), value: vm.progress)
-            if isComplete {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.green)
-                    .transition(.scale.combined(with: .opacity))
-            } else {
-                Text("\(Int(vm.progress * 100))")
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                Text("\(Int(vm.progress * 100))%")
+                    .font(.system(size: 18, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(accentFill)
+                    .contentTransition(.numericText(value: vm.progress))
+            }
+
+            // Clean M3 linear progress track
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(m3.surfaceContainerHigh)
+                    Capsule()
+                        .fill(accentFill)
+                        .frame(width: max(6, geo.size.width * vm.progress))
+                        .animation(.easeOut(duration: 0.28), value: vm.progress)
+                }
+            }
+            .frame(height: 6)
+
+            // Compact tonal URL strip
+            if showURLStrip {
+                HStack(spacing: 8) {
+                    Image(systemName: "link")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(m3.onSurfaceVariant)
+                    Text(attendanceURL.absoluteString)
+                        .font(.caption)
+                        .foregroundStyle(m3.onSurfaceVariant)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(m3.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
+            if let summary = vm.errorSummary, vm.allComplete {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                    Text(summary)
+                        .font(.caption.weight(.medium))
+                }
+                .foregroundStyle(m3.onWarningContainer)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(m3.warningContainer, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
-        .frame(width: 60, height: 60)
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isComplete)
+        .padding(18)
+        .background(m3.surfaceContainer, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    private func statTile(label: String, value: Int, color: Color) -> some View {
-        VStack(spacing: 2) {
-            Text("\(value)")
-                .font(.title3.weight(.bold))
-                .monospacedDigit()
-                .foregroundStyle(color)
-            Text(label)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
+    private func summaryTitle(isComplete: Bool) -> String {
+        if !isComplete { return "Fan-out in progress" }
+        if vm.failureCount == 0 { return "All succeeded" }
+        return vm.successCount > 0 ? "Completed with issues" : "Fan-out failed"
+    }
+
+    private func summarySubtitle(isComplete: Bool, pending: Int) -> String {
+        if !isComplete {
+            return "\(vm.successCount) OK · \(vm.failureCount) failed · \(pending) pending"
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, Spacing.md - 2)
-        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.inner))
+        return "\(vm.successCount) of \(selectedSessions.count) succeeded"
     }
 
-    private func errorSummaryCard(_ summary: String) -> some View {
-        HStack(spacing: Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(summary)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.orange)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Spacing.lg)
-        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: Radius.inner))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.inner)
-                .strokeBorder(Color.orange.opacity(0.25), lineWidth: 1)
-        )
-        .transition(.move(edge: .top).combined(with: .opacity))
-    }
+    // MARK: - Per-identity M3 segmented row
 
-    // MARK: - Per-identity card
-
-    @ViewBuilder
-    private func sessionCard(_ session: UserSession) -> some View {
+    private func sessionRow(_ session: UserSession, index: Int, total: Int) -> some View {
         let status = vm.statuses[session.id] ?? .signing
         let expanded = vm.expandedIds.contains(session.id)
         let hasResult = vm.resultHTML[session.id] != nil
+        let shape = M3SegmentedShape.shape(index: index, total: total)
 
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            HStack(spacing: Spacing.md) {
-                statusIcon(status)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                statusBadge(status)
+
                 VStack(alignment: .leading, spacing: 2) {
                     Text(session.displayName)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(m3.onSurface)
                         .lineLimit(1)
-                    Text(session.hasCredentials ? "Credential stored" : "No credential")
+                    Text(statusDetail(status))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(statusTextColor(status))
                 }
-                Spacer()
-                statusBadge(status)
-            }
 
-            if status == .signing {
-                LinearProgressBar()
-            }
-
-            HStack(spacing: Spacing.sm) {
-                if hasResult {
-                    Button { vm.toggleExpanded(session.id) } label: {
-                        Label(expanded ? "Collapse" : "Inspect",
-                              systemImage: expanded ? "chevron.up" : "eye")
-                            .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(Palette.accent)
-                }
+                Spacer(minLength: 8)
 
                 if status == .failure || status == .expired {
-                    Button { vm.retry(session: session) } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
+                    Button {
+                        vm.retry(session: session)
+                    } label: {
+                        Text("Retry")
                             .font(.caption.weight(.semibold))
-                            .frame(maxWidth: .infinity)
+                            .foregroundStyle(status == .expired ? m3.onWarningContainer : m3.onErrorContainer)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                status == .expired ? m3.warningContainer : m3.errorContainer,
+                                in: Capsule()
+                            )
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(status.color)
+                    .buttonStyle(PressableButtonStyle())
+                }
+
+                if hasResult {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(m3.onSurfaceVariant)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard hasResult else { return }
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                    vm.toggleExpanded(session.id)
                 }
             }
 
             if expanded, let html = vm.resultHTML[session.id] {
                 ResultWebView(html: html, baseURL: attendanceURL)
-                    .frame(height: 320)
-                    .clipShape(RoundedRectangle(cornerRadius: Radius.inner))
-            } else if expanded {
-                ZStack {
-                    RoundedRectangle(cornerRadius: Radius.inner)
-                        .fill(Color(.tertiarySystemBackground))
-                    VStack(spacing: Spacing.sm) {
-                        ProgressView()
-                        Text(status == .signing ? "Request in flight..." : "Loading...")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(height: 120)
+                    .frame(height: 300)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .transition(.opacity)
             }
         }
-        .padding(Spacing.xl)
-        .background(Color(.secondarySystemBackground))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.card)
-                .strokeBorder(status.color.opacity(status == .signing ? 0.0 : 0.18), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: expanded)
-    }
-
-    private func statusIcon(_ status: SignStatus) -> some View {
-        ZStack {
-            Circle()
-                .fill(status.color.opacity(0.15))
-                .frame(width: 36, height: 36)
-            Image(systemName: status.icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(status.color)
-                .symbolEffect(.pulse, options: .repeating, value: status == .signing)
-        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .background(m3.surfaceContainer, in: shape)
     }
 
     private func statusBadge(_ status: SignStatus) -> some View {
-        Text(status.label)
-            .font(.caption.weight(.bold))
-            .foregroundStyle(status.color)
-            .padding(.horizontal, Spacing.md)
-            .padding(.vertical, 5)
-            .background(status.color.opacity(0.12), in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(status.color.opacity(0.25), lineWidth: 0.5)
-            )
-    }
-}
+        let bg: Color = {
+            switch status {
+            case .signing: m3.primaryContainer
+            case .success: m3.successContainer
+            case .failure: m3.errorContainer
+            case .expired: m3.warningContainer
+            }
+        }()
+        let fg: Color = {
+            switch status {
+            case .signing: m3.primary
+            case .success: m3.success
+            case .failure: m3.error
+            case .expired: m3.warning
+            }
+        }()
 
-// MARK: - Linear progress bar (indeterminate, on-brand)
-
-private struct LinearProgressBar: View {
-    @State private var offset: CGFloat = -1
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Palette.accent.opacity(0.10))
-                Capsule()
-                    .fill(Palette.accentGradient)
-                    .frame(width: geo.size.width * 0.4)
-                    .offset(x: offset * geo.size.width)
+        return ZStack {
+            Circle()
+                .fill(bg)
+                .frame(width: 38, height: 38)
+            if status == .signing {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(fg)
+            } else {
+                Image(systemName: statusGlyph(status))
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(fg)
+                    .contentTransition(.symbolEffect(.replace))
             }
         }
-        .frame(height: 4)
-        .clipShape(Capsule())
-        .onAppear {
-            withAnimation(.linear(duration: 1.2).repeatForever(autoreverses: false)) {
-                offset = 1
-            }
+    }
+
+    private func statusGlyph(_ status: SignStatus) -> String {
+        switch status {
+        case .signing: "arrow.clockwise"
+        case .success: "checkmark"
+        case .failure: "xmark"
+        case .expired: "exclamationmark"
+        }
+    }
+
+    private func statusTextColor(_ status: SignStatus) -> Color {
+        switch status {
+        case .signing: m3.onSurfaceVariant
+        case .success: m3.success
+        case .failure: m3.error
+        case .expired: m3.warning
+        }
+    }
+
+    private func statusDetail(_ status: SignStatus) -> String {
+        switch status {
+        case .signing: "Request in flight…"
+        case .success: "Signed in"
+        case .failure: "Request failed"
+        case .expired: "Session expired"
         }
     }
 }

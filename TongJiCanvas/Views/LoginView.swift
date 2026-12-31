@@ -1,10 +1,12 @@
 import SwiftUI
 import WebKit
 
-// MARK: - View
+// MARK: - View (Material 3 Custom-Tab-inspired IAM Login)
 
 struct LoginView: View {
     @Environment(\.dismiss) var dismiss
+    @Environment(\.m3) private var m3
+    @Environment(\.adaptiveLayout) private var layout
     @EnvironmentObject var repo: SessionRepository
     @StateObject private var vm = LoginViewModel()
 
@@ -12,53 +14,35 @@ struct LoginView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                tipCard
-
-                Picker("Mode", selection: Binding(get: { vm.isMobileUA }, set: { vm.switchUA(toMobile: $0) })) {
-                    Label("Mobile", systemImage: "iphone").tag(true)
-                    Label("Desktop", systemImage: "desktopcomputer").tag(false)
-                }
-                .pickerStyle(.segmented)
-
-                HStack(spacing: 12) {
-                    statusChip(
-                        icon: "link",
-                        label: vm.currentURL.isEmpty ? "Loading..." : "Loaded"
-                    )
-                    statusChip(
-                        icon: vm.loginDetected ? "checkmark.shield" : "clock",
-                        label: vm.loginDetected
-                            ? "Captured"
-                            : "Awaiting login"
-                    )
-                }
+            VStack(spacing: 0) {
+                statusBar
 
                 LoginWebViewWrapper(vm: vm)
                     .id(vm.isMobileUA)
-                    .clipShape(RoundedRectangle(cornerRadius: 24))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .top) {
-                        if !vm.loginDetected {
-                            ProgressView()
-                                .progressViewStyle(.linear)
-                                .tint(Color(hex: 0x7C3AED))
-                                .padding(.top, -2)
-                        }
-                    }
-
-                Text(vm.statusMessage)
-                    .font(.caption)
-                    .foregroundStyle(vm.loginDetected ? Color(hex: 0x7C3AED) : Color(.secondaryLabel))
-                    .multilineTextAlignment(.center)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 12)
-            .padding(.top, 4)
-            .navigationTitle("IAM Authentication")
-            .navigationBarTitleDisplayMode(.large)
+            .background(m3.surface.ignoresSafeArea())
+            .preferHorizontalBarsOnCoverDisplay()
+            .navigationTitle("IAM Sign-In")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Picker("User Agent", selection: Binding(
+                            get: { vm.isMobileUA },
+                            set: { vm.switchUA(toMobile: $0) }
+                        )) {
+                            Label("Mobile", systemImage: "iphone").tag(true)
+                            Label("Desktop", systemImage: "desktopcomputer").tag(false)
+                        }
+                    } label: {
+                        Image(systemName: vm.isMobileUA ? "iphone" : "desktopcomputer")
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .accessibilityLabel("User Agent: \(vm.isMobileUA ? "Mobile" : "Desktop")")
+                }
+
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
@@ -72,42 +56,34 @@ struct LoginView: View {
         }
     }
 
-    private var tipCard: some View {
-        HStack(alignment: .top, spacing: Spacing.md) {
-            ZStack {
-                Circle()
-                    .fill(Palette.accentSurface)
-                    .frame(width: 32, height: 32)
-                Image(systemName: "info.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Palette.accent)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Instructions")
-                    .font(.subheadline.weight(.semibold))
-                Text("Sign in with your university IAM account — cookies are captured automatically. Switch UA modes if the page renders incorrectly.")
+    private var statusBar: some View {
+        HStack(spacing: 8) {
+            if vm.loginDetected {
+                Image(systemName: "checkmark.circle.fill")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(2)
+                    .foregroundStyle(m3.success)
+            } else if vm.currentURL.isEmpty {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(m3.primary)
+            } else {
+                Image(systemName: "lock.fill")
+                    .font(.caption2)
+                    .foregroundStyle(m3.onSurfaceVariant)
             }
+
+            Text(vm.statusMessage)
+                .font(.caption)
+                .foregroundStyle(vm.loginDetected ? m3.success : m3.onSurfaceVariant)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
             Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Spacing.md)
-        .background(Palette.accentSurface.opacity(0.5), in: RoundedRectangle(cornerRadius: Radius.inner))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.inner)
-                .strokeBorder(Palette.accent.opacity(0.15), lineWidth: 1)
-        )
-    }
-
-    private func statusChip(icon: String, label: String) -> some View {
-        Label(label, systemImage: icon)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, Spacing.md)
-            .padding(.vertical, 6)
-            .background(Color(.secondarySystemBackground), in: Capsule())
+        .padding(.horizontal, layout.isExpanded ? 20 : 16)
+        .padding(.vertical, 9)
+        .background(vm.loginDetected ? m3.successContainer : m3.surfaceContainer)
+        .animation(.easeInOut(duration: 0.2), value: vm.loginDetected)
     }
 }
 

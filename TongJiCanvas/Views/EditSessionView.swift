@@ -2,6 +2,7 @@ import SwiftUI
 
 struct EditSessionView: View {
     @Environment(\.dismiss) var dismiss
+    @Environment(\.m3) private var m3
     @EnvironmentObject var repo: SessionRepository
 
     let session: UserSession
@@ -17,14 +18,26 @@ struct EditSessionView: View {
         _selectedGroupIds = State(initialValue: [])
     }
 
+    private var trimmedName: String {
+        displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Identity") {
+                Section("Display Name") {
                     TextField("Display Name", text: $displayName)
-                    TextEditor(text: $accessToken)
-                        .frame(minHeight: 100)
+                        .listRowBackground(m3.surfaceContainer)
                 }
+
+                Section("Credential Cookie") {
+                    TextEditor(text: $accessToken)
+                        .font(.footnote.monospaced())
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 110)
+                        .listRowBackground(m3.surfaceContainer)
+                }
+
                 if !repo.courses.isEmpty {
                     Section("Groups") {
                         ForEach(repo.courses) { course in
@@ -32,22 +45,30 @@ struct EditSessionView: View {
                                 get: { selectedGroupIds.contains(course.id) },
                                 set: { if $0 { selectedGroupIds.insert(course.id) } else { selectedGroupIds.remove(course.id) } }
                             ))
+                            .tint(m3.primary)
+                            .listRowBackground(m3.surfaceContainer)
                         }
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(m3.surface.ignoresSafeArea())
+            .preferHorizontalBarsOnCoverDisplay()
             .navigationTitle("Edit Identity")
+            .navigationBarTitleDisplayMode(.inline)
             .alert("Keychain could not save the credential.", isPresented: $saveFailed) {
                 Button("OK", role: .cancel) {}
             }
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
+                        guard !trimmedName.isEmpty else { return }
                         var updated = session
-                        updated.displayName = displayName
-                        updated.accessToken = accessToken.isEmpty ? nil : accessToken
+                        updated.displayName = trimmedName
+                        updated.accessToken = accessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : accessToken
                         do {
                             try repo.update(updated)
                         } catch {
@@ -66,6 +87,7 @@ struct EditSessionView: View {
                         }
                         dismiss()
                     }
+                    .disabled(trimmedName.isEmpty)
                 }
             }
             .onAppear {

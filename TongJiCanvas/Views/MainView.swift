@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Color scheme mode
 
-enum ColorSchemeMode: Int {
+enum ColorSchemeMode: Int, CaseIterable {
     case system = 0, light, dark
     var label: String {
         switch self {
@@ -14,544 +14,698 @@ enum ColorSchemeMode: Int {
     var icon: String {
         switch self {
         case .system: "circle.lefthalf.filled"
-        case .light:  "sun.max.fill"
-        case .dark:   "moon.fill"
+        case .light:  "sun.max"
+        case .dark:   "moon"
         }
     }
 }
 
 struct MainView: View {
     @EnvironmentObject var repo: SessionRepository
+    @Environment(\.m3) private var m3
+    @Environment(\.adaptiveLayout) private var layout
     @AppStorage("colorSchemeMode") private var schemeMode: Int = ColorSchemeMode.system.rawValue
+    @AppStorage("appColorTheme")   private var themeRaw: String = AppColorTheme.indigo.rawValue
 
     @State private var selectedIds: Set<UUID> = []
-    @State private var showAddSheet        = false
-    @State private var showEmptyAddSheet   = false
     @State private var showOAuthLogin      = false
     @State private var showManualAdd       = false
     @State private var showScanner         = false
     @State private var attendanceURL: AttendanceLink? = nil
 
-    // Group state
-    @State private var allUsersExpanded = true
+    // Edit & sheets
+    @State private var isEditing        = false
     @State private var showAddGroup     = false
     @State private var showAbout        = false
-
-    // Edit
     @State private var editingSession: UserSession? = nil
     @State private var editingGroup:   Course?      = nil
+    @State private var showExportSheet  = false
 
     // Toast
     @State private var toastMessage: String? = nil
     @State private var toastTask: Task<Void, Never>? = nil
-    // Export
-    @State private var showExportSheet = false
+
+    private var validSelectedCount: Int {
+        selectedIds.intersection(Set(repo.sessions.map(\.id))).count
+    }
+
+    private var selectedSessions: [UserSession] {
+        repo.sessions.filter { selectedIds.contains($0.id) }
+    }
+
+    private var allSessionsSelected: Bool {
+        !repo.sessions.isEmpty && repo.sessions.allSatisfy { selectedIds.contains($0.id) }
+    }
 
     var body: some View {
         NavigationStack {
-            listContent
-                .navigationTitle("Session Mux")
-                .toolbar { toolbarItems }
-                .safeAreaInset(edge: .bottom) {
-                    floatingDock
-                        .padding(EdgeInsets(top: 0, leading: 12, bottom: 4, trailing: 12))
+            ZStack(alignment: .bottom) {
+                m3.surface.ignoresSafeArea()
+
+                if repo.sessions.isEmpty && repo.courses.isEmpty {
+                    emptyState
+                } else {
+                    rosterContent
                 }
-                .navigationDestination(item: $attendanceURL) { link in
-                    BatchSignView(
-                        attendanceURL: link.url,
-                        selectedIds: selectedIds
-                    )
+
+                if !repo.sessions.isEmpty {
+                    bottomExpressiveBar
                 }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .preferHorizontalBarsOnCoverDisplay()
+            .navigationDestination(item: $attendanceURL) { link in
+                BatchSignView(
+                    attendanceURL: link.url,
+                    selectedIds: selectedIds
+                )
+            }
         }
-        .preferredColorScheme(colorScheme)
         .onAppear { selectedIds = repo.selectedIds }
         .onChange(of: selectedIds) { _, new in repo.selectedIds = new }
+        .onChange(of: repo.sessions.isEmpty && repo.courses.isEmpty) { _, isEmpty in
+            if isEmpty { isEditing = false }
+        }
         .sheet(isPresented: $showOAuthLogin) {
             LoginView { repo.selectedIds = selectedIds }
+                .adaptivePageSheet()
         }
         .sheet(isPresented: $showManualAdd) {
             ManualAddView()
+                .adaptiveFormSheet()
         }
         .sheet(item: $editingSession) { s in
             EditSessionView(session: s)
+                .adaptiveFormSheet()
         }
         .sheet(item: $editingGroup) { g in
             EditCourseView(course: g)
+                .adaptiveFormSheet()
         }
         .sheet(isPresented: $showAddGroup) {
             AddCourseView()
+                .adaptiveFormSheet()
         }
         .sheet(isPresented: $showAbout) {
             AboutView()
+                .adaptivePageSheet()
         }
         .fullScreenCover(isPresented: $showScanner) {
-            ScannerView { url in
+            ScannerView(armedSessions: selectedSessions) { url in
                 showScanner = false
                 attendanceURL = AttendanceLink(url: url)
             }
         }
         .sheet(isPresented: $showExportSheet) {
             ExportSheet(
-                count: selectedIds.intersection(Set(repo.sessions.map(\.id))).count,
+                count: validSelectedCount,
                 onExport: { format in
                     showExportSheet = false
                     exportToClipboard(format: format, selectedIds: selectedIds)
                 }
             )
-            .presentationDetents([.medium])
+            .presentationDetents(
+                layout.tier == .compactShort || layout.isCompactHeight
+                    ? [.medium, .large]
+                    : [.medium]
+            )
+            .presentationDragIndicator(.visible)
+            .adaptiveFormSheet()
         }
-        .overlay(toastOverlay)
+        .overlay(alignment: .bottom) { toastOverlay }
     }
 
-    // MARK: - List content
+    // MARK: - Adaptive Roster Layout
 
     @ViewBuilder
-    private var listContent: some View {
-        if repo.sessions.isEmpty && repo.courses.isEmpty {
-            emptyState
-        } else {
-            sessionList
+    private var rosterContent: some View {
+        switch layout.tier {
+        case .expandedLandscape:
+            expandedLandscapeRoster
+        case .expandedPortrait:
+            expandedPortraitRoster
+        case .compactShort:
+            compactShortRoster
+        case .compactTall:
+            compactTallRoster
         }
     }
 
-    private var sessionList: some View {
-        List {
-            // MARK: Groups (quick-select). Always shown when any course exists.
-            if !repo.courses.isEmpty {
-                Section {
+    /// Standard iPhone portrait (e.g. 402×874)
+    private var compactTallRoster: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                topHeader
+
+                if !repo.courses.isEmpty {
+                    groupsSection(columns: 2)
+                }
+
+                identitiesSection(showCount: false)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 108)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    /// iPhone Duo Cover Display (466×678) & compact short screens:
+    /// Groups collapse into a horizontal pill strip so Identities stay visible above the fold.
+    private var compactShortRoster: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                topHeader
+
+                if !repo.courses.isEmpty {
+                    compactGroupsStrip
+                }
+
+                identitiesSection(showCount: false)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 4)
+            .padding(.bottom, 104)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    /// iPhone Duo Unfolded Portrait (669×951) & iPad Portrait — Decision 2A:
+    /// 3-column Groups + centered 600pt single-column M3E segmented Identities.
+    private var expandedPortraitRoster: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                topHeader
+                    .frame(maxWidth: 680)
+                    .frame(maxWidth: .infinity)
+
+                if !repo.courses.isEmpty {
+                    groupsSection(columns: 3)
+                        .frame(maxWidth: 680)
+                        .frame(maxWidth: .infinity)
+                }
+
+                identitiesSection(showCount: false)
+                    .frame(maxWidth: layout.readableColumnMaxWidth)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, layout.horizontalPadding)
+            .padding(.top, 10)
+            .padding(.bottom, 108)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    /// iPhone Duo Unfolded Landscape (951×669) & wide landscape — Decision 1A:
+    /// Two independent scrolling panes split cleanly across the vertical hinge + floating corner FAB.
+    private var expandedLandscapeRoster: some View {
+        GeometryReader { geo in
+            let leftWidth = layout.leftPaneWidth(for: geo.size.width)
+            let gutter = layout.verticalSplitGutter
+
+            HStack(alignment: .top, spacing: gutter) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: layout.isCompactHeight ? 16 : 22) {
+                        topHeader
+
+                        if !repo.courses.isEmpty {
+                            groupsSection(columns: 2)
+                        } else if !isEditing {
+                            emptyGroupsHintCard
+                        }
+                    }
+                    .padding(.leading, layout.horizontalPadding)
+                    .padding(.top, layout.isCompactHeight ? 6 : 10)
+                    .padding(.bottom, 96)
+                }
+                .scrollIndicators(.hidden)
+                .frame(width: leftWidth)
+
+                ScrollView {
+                    identitiesSection(showCount: true)
+                        .padding(.trailing, layout.horizontalPadding)
+                        .padding(.top, layout.isCompactHeight ? 10 : 16)
+                        .padding(.bottom, 108)
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var emptyGroupsHintCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(m3.primaryContainer)
+                        .frame(width: 34, height: 34)
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(m3.primary)
+                }
+                Text("Course Groups")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(m3.onSurface)
+            }
+
+            Text("Group identities by course to select an entire roster with one tap.")
+                .font(.caption)
+                .foregroundStyle(m3.onSurfaceVariant)
+
+            Button { showAddGroup = true } label: {
+                Text("New Group")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(m3.onPrimaryContainer)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(m3.primaryContainer, in: Capsule())
+            }
+            .buttonStyle(PressableButtonStyle())
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(m3.surfaceContainer, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+
+    // MARK: - Top Header
+
+    private var topHeader: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Session Mux")
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .foregroundStyle(m3.onSurface)
+
+                Text(headerSubtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(m3.onSurfaceVariant)
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: Double(validSelectedCount)))
+                    .animation(.snappy(duration: 0.22), value: validSelectedCount)
+            }
+
+            Spacer(minLength: 8)
+
+            if isEditing {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                        isEditing = false
+                    }
+                } label: {
+                    Text("Done")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(m3.onPrimaryContainer)
+                        .padding(.horizontal, 16)
+                        .frame(height: 40)
+                        .background(m3.primaryContainer, in: Capsule())
+                }
+                .buttonStyle(PressableButtonStyle())
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            } else {
+                HStack(spacing: 8) {
+                    Menu {
+                        addIdentityMenuItems
+                        Divider()
+                        Button { showAddGroup = true } label: {
+                            Label("New Group", systemImage: "folder.badge.plus")
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(m3.onSurface)
+                            .frame(width: 40, height: 40)
+                            .background(m3.surfaceContainer, in: Circle())
+                    }
+                    .accessibilityLabel("Add")
+
+                    Menu {
+                        Picker("Color Theme", selection: $themeRaw) {
+                            ForEach(AppColorTheme.allCases) { theme in
+                                Label(theme.label, systemImage: theme.icon).tag(theme.rawValue)
+                            }
+                        }
+
+                        Picker("Appearance", selection: $schemeMode) {
+                            ForEach(ColorSchemeMode.allCases, id: \.rawValue) { mode in
+                                Label(mode.label, systemImage: mode.icon).tag(mode.rawValue)
+                            }
+                        }
+
+                        if !repo.sessions.isEmpty || !repo.courses.isEmpty {
+                            Divider()
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                    isEditing = true
+                                }
+                            } label: {
+                                Label("Edit Roster", systemImage: "pencil")
+                            }
+                        }
+
+                        Divider()
+
+                        Button(action: importFromClipboard) {
+                            Label("Import from Clipboard", systemImage: "doc.on.clipboard")
+                        }
+                        Button {
+                            showExportSheet = true
+                        } label: {
+                            Label("Export to Clipboard", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(validSelectedCount == 0)
+
+                        Divider()
+
+                        Button { showAbout = true } label: {
+                            Label("About", systemImage: "info.circle")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(m3.onSurface)
+                            .frame(width: 40, height: 40)
+                            .background(m3.surfaceContainer, in: Circle())
+                    }
+                    .accessibilityLabel("More")
+                }
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+            }
+        }
+        .padding(.top, 4)
+        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: isEditing)
+    }
+
+    private var headerSubtitle: String {
+        if isEditing { return "Tap to edit or remove" }
+        if repo.sessions.isEmpty { return "No identities yet" }
+        if validSelectedCount > 0 { return "\(validSelectedCount) of \(repo.sessions.count) selected" }
+        return "\(repo.sessions.count) \(repo.sessions.count == 1 ? "identity" : "identities")"
+    }
+
+    // MARK: - Groups section (consistent 20pt continuous cards)
+
+    private func groupsSection(columns columnCount: Int) -> some View {
+        let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: columnCount)
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Groups")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(m3.onSurfaceVariant)
+                    .padding(.leading, 4)
+
+                Spacer()
+
+                if !isEditing {
+                    Button("Edit") {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            isEditing = true
+                        }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(m3.onSurfaceVariant)
+                    .padding(.trailing, 4)
+                }
+            }
+
+            LazyVGrid(columns: gridColumns, spacing: 10) {
+                ForEach(repo.courses) { course in
+                    let members = repo.sessions.filter { course.memberIds.contains($0.id) }
+                    CourseTile(
+                        course: course,
+                        members: members,
+                        selectedIds: selectedIds,
+                        isEditing: isEditing,
+                        onToggleAll: { toggleCourseSelection(members) },
+                        onEdit: { editingGroup = course },
+                        onDelete: {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                repo.remove(courseId: course.id)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    /// Compact single-row horizontal pill strip for short cover displays (e.g. Duo 466×678).
+    private var compactGroupsStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Groups")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(m3.onSurfaceVariant)
+                    .padding(.leading, 4)
+
+                Spacer()
+
+                if !isEditing {
+                    Button("Edit") {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            isEditing = true
+                        }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(m3.onSurfaceVariant)
+                    .padding(.trailing, 4)
+                }
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
                     ForEach(repo.courses) { course in
                         let members = repo.sessions.filter { course.memberIds.contains($0.id) }
-                        CourseCard(
+                        CompactCoursePill(
                             course: course,
                             members: members,
                             selectedIds: selectedIds,
+                            isEditing: isEditing,
                             onToggleAll: { toggleCourseSelection(members) },
-                            onEdit: { editingGroup = course }
+                            onEdit: { editingGroup = course },
+                            onDelete: {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                    repo.remove(courseId: course.id)
+                                }
+                            }
                         )
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color(.systemGroupedBackground))
-                    }
-
-                    newGroupRow
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color(.systemGroupedBackground))
-                } header: {
-                    sectionTitle("Groups", icon: "folder.fill", count: repo.courses.count)
-                }
-            } else {
-                // No courses yet — show the New Group row alone so users discover the feature.
-                Section {
-                    newGroupRow
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color(.systemGroupedBackground))
-                } header: {
-                    sectionTitle("Groups", icon: "folder.fill", count: 0)
-                }
-            }
-
-            // MARK: Identities. The primary roster.
-            Section {
-                if allUsersExpanded {
-                    ForEach(repo.sessions) { session in
-                        SessionCard(
-                            session: session,
-                            isSelected: Binding(
-                                get:  { selectedIds.contains(session.id) },
-                                set:  { if $0 { selectedIds.insert(session.id) } else { selectedIds.remove(session.id) } }
-                            ),
-                            onEdit:   { editingSession = session },
-                            onDelete: { repo.remove(sessionId: session.id); selectedIds.remove(session.id) }
-                        )
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color(.systemGroupedBackground))
                     }
                 }
-            } header: {
-                identitiesHeader
+                .padding(.vertical, 1)
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.visible)
-        .background(Color(.systemGroupedBackground))
     }
 
-    // MARK: - Toggle helper for course selection
+    // MARK: - Identities section (M3E segmented stack with consistent geometry)
+
+    private func identitiesSection(showCount: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(showCount ? "Identities · \(repo.sessions.count)" : "Identities")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(m3.onSurfaceVariant)
+                    .monospacedDigit()
+                    .padding(.leading, 4)
+
+                Spacer()
+
+                if !repo.sessions.isEmpty && !isEditing {
+                    Button(allSessionsSelected ? "Clear" : "Select all") {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            if allSessionsSelected {
+                                selectedIds.subtract(repo.sessions.map(\.id))
+                            } else {
+                                selectedIds.formUnion(repo.sessions.map(\.id))
+                            }
+                        }
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(m3.primary)
+                    .padding(.trailing, 4)
+                }
+            }
+
+            VStack(spacing: 3) {
+                ForEach(Array(repo.sessions.enumerated()), id: \.element.id) { index, session in
+                    SessionCard(
+                        session: session,
+                        isSelected: Binding(
+                            get: { selectedIds.contains(session.id) },
+                            set: { if $0 { selectedIds.insert(session.id) } else { selectedIds.remove(session.id) } }
+                        ),
+                        index: index,
+                        total: repo.sessions.count,
+                        isEditing: isEditing,
+                        onEdit: { editingSession = session },
+                        onDelete: {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                repo.remove(sessionId: session.id)
+                                selectedIds.remove(session.id)
+                            }
+                        }
+                    )
+                }
+            }
+
+            if repo.courses.isEmpty && repo.sessions.count >= 2 && !isEditing && layout.tier != .expandedLandscape {
+                Text("Tip: Tap + to create a group and toggle multiple identities at once.")
+                    .font(.caption)
+                    .foregroundStyle(m3.onSurfaceVariant)
+                    .padding(.horizontal, 4)
+                    .padding(.top, 4)
+            }
+        }
+    }
+
+    // MARK: - Bottom Expressive Floating Bar (Status Pill + Squircle Extended FAB)
+
+    private var bottomExpressiveBar: some View {
+        let count = validSelectedCount
+        let enabled = count > 0
+
+        return HStack(spacing: 12) {
+            if enabled {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                            selectedIds.removeAll()
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(m3.onSurfaceVariant)
+                            .frame(width: 28, height: 28)
+                            .background(m3.surface, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear selection")
+
+                    Text("\(count) selected")
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(m3.onSurface)
+                        .contentTransition(.numericText(value: Double(count)))
+                        .padding(.trailing, 6)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 56)
+                .background(m3.surfaceContainerHigh, in: Capsule())
+                .shadow(color: .black.opacity(m3.isDark ? 0.32 : 0.06), radius: 10, y: 4)
+                .transition(.scale(scale: 0.85).combined(with: .opacity))
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                guard enabled else { return }
+                showScanner = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 19, weight: .semibold))
+                    Text("Scan QR")
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(enabled ? m3.onFabContainer : m3.onSurfaceVariant)
+                .padding(.horizontal, 22)
+                .frame(height: 56)
+                .background(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(enabled ? m3.fabContainer : m3.surfaceContainer)
+                )
+                .shadow(color: .black.opacity(enabled ? (m3.isDark ? 0.36 : 0.09) : 0), radius: 12, y: 5)
+            }
+            .disabled(!enabled)
+            .buttonStyle(PressableButtonStyle())
+            .sensoryFeedback(.impact(weight: .light), trigger: showScanner)
+        }
+        .padding(.horizontal, layout.horizontalPadding)
+        .padding(.bottom, layout.isCompactHeight ? 6 : 10)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: enabled)
+        .animation(.spring(response: 0.25, dampingFraction: 0.82), value: count)
+    }
+
+    // MARK: - Empty state
+
+    private var emptyState: some View {
+        VStack(spacing: 0) {
+            topHeader
+                .padding(.horizontal, layout.horizontalPadding)
+                .padding(.top, 8)
+
+            Spacer()
+
+            VStack(spacing: 18) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(m3.primaryContainer)
+                        .frame(width: 76, height: 76)
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(m3.primary)
+                }
+
+                VStack(spacing: 6) {
+                    Text("No identities yet")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .foregroundStyle(m3.onSurface)
+
+                    Text("Sign in via Tongji IAM or paste a Canvas cookie to start concurrent attendance sign-in.")
+                        .font(.subheadline)
+                        .foregroundStyle(m3.onSurfaceVariant)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 36)
+                }
+
+                Menu {
+                    addIdentityMenuItems
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.bold))
+                        Text("Add identity")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(m3.onFabContainer)
+                    .padding(.horizontal, 24)
+                    .frame(height: 50)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(m3.fabContainer)
+                    )
+                }
+                .padding(.top, 4)
+            }
+            .frame(maxWidth: 420)
+
+            Spacer()
+            Spacer()
+        }
+    }
+
+    // MARK: - Helpers
 
     private func toggleCourseSelection(_ members: [UserSession]) {
         let memberIds = Set(members.map(\.id))
         guard !memberIds.isEmpty else { return }
         let allInSelection = members.allSatisfy { selectedIds.contains($0.id) }
-        if allInSelection {
-            selectedIds.subtract(memberIds)            // deselect this course's members
-        } else {
-            selectedIds.formUnion(memberIds)           // add this course's members
-        }
-    }
-
-    // MARK: - Identities header (with select-all toggle)
-
-    private var identitiesHeader: some View {
-        let allSelected = !repo.sessions.isEmpty
-            && repo.sessions.allSatisfy { selectedIds.contains($0.id) }
-        let partiallySelected = !allSelected
-            && repo.sessions.contains(where: { selectedIds.contains($0.id) })
-
-        return HStack(spacing: Spacing.sm) {
-            Button {
-                allUsersExpanded.toggle()
-            } label: {
-                HStack(spacing: Spacing.sm) {
-                    ZStack {
-                        Circle()
-                            .fill(Palette.accent.opacity(0.12))
-                            .frame(width: 26, height: 26)
-                        Image(systemName: "person.2.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Palette.accent)
-                    }
-                    Text("Identities")
-                        .foregroundStyle(Color(.label))
-                        .font(.subheadline.weight(.semibold))
-                    Text("\(repo.sessions.count)")
-                        .font(.caption.weight(.bold))
-                        .monospacedDigit()
-                        .padding(.horizontal, 9).padding(.vertical, 3)
-                        .background(Palette.accent.opacity(0.15))
-                        .clipShape(Capsule())
-                        .foregroundStyle(Palette.accent)
-                    Image(systemName: allUsersExpanded ? "chevron.up" : "chevron.down")
-                        .foregroundStyle(.secondary)
-                        .font(.caption.weight(.semibold))
-                }
-            }
-            .buttonStyle(.plain)
-
-            Spacer()
-
-            // Select all / clear, only shown when there's something to act on
-            if !repo.sessions.isEmpty {
-                Button {
-                    if allSelected {
-                        selectedIds.subtract(repo.sessions.map(\.id))
-                    } else {
-                        selectedIds.formUnion(repo.sessions.map(\.id))
-                    }
-                } label: {
-                    Text(allSelected ? "Clear" : (partiallySelected ? "Select all" : "Select all"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Palette.accent)
-                        .padding(.horizontal, Spacing.md)
-                        .padding(.vertical, 5)
-                        .background(Palette.accent.opacity(0.10), in: Capsule())
-                }
-                .buttonStyle(.plain)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+            if allInSelection {
+                selectedIds.subtract(memberIds)
+            } else {
+                selectedIds.formUnion(memberIds)
             }
         }
-        .textCase(nil)
-    }
-
-    // MARK: - Section title (used for the Groups section)
-
-    private func sectionTitle(_ title: String, icon: String, count: Int) -> some View {
-        HStack(spacing: Spacing.sm) {
-            ZStack {
-                Circle()
-                    .fill(Palette.accent.opacity(0.12))
-                    .frame(width: 26, height: 26)
-                Image(systemName: icon)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Palette.accent)
-            }
-            Text(title)
-                .foregroundStyle(Color(.label))
-                .font(.subheadline.weight(.semibold))
-            if count > 0 {
-                Text("\(count)")
-                    .font(.caption.weight(.bold))
-                    .monospacedDigit()
-                    .padding(.horizontal, 9).padding(.vertical, 3)
-                    .background(Palette.accent.opacity(0.15))
-                    .clipShape(Capsule())
-                    .foregroundStyle(Palette.accent)
-            }
-            Spacer()
-        }
-        .textCase(nil)
-    }
-
-    // MARK: - "New Group" row
-
-    private var newGroupRow: some View {
-        Button {
-            showAddGroup = true
-        } label: {
-            HStack(spacing: Spacing.sm) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(Palette.accent)
-                Text("New Group")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Palette.accent)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Palette.accent.opacity(0.6))
-            }
-            .padding(.horizontal, Spacing.lg)
-            .padding(.vertical, Spacing.md + 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.accentSurface.opacity(0.6))
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.card)
-                    .strokeBorder(Palette.accent.opacity(0.18), style: StrokeStyle(lineWidth: 1.2, dash: [6, 4]))
-            )
-            .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Empty state (no identities yet)
-
-    private var emptyState: some View {
-        VStack(spacing: Spacing.xl) {
-            Spacer()
-
-            ZStack {
-                Circle()
-                    .fill(Palette.accent.opacity(0.10))
-                    .frame(width: 120, height: 120)
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 48, weight: .semibold))
-                    .foregroundStyle(Palette.heroGradient)
-            }
-
-            VStack(spacing: Spacing.sm) {
-                Text("No Identities Yet")
-                    .font(.title2.weight(.bold))
-                Text("Add a Canvas account to start fanning out attendance requests.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, Spacing.xxl)
-            }
-
-            Button {
-                showEmptyAddSheet = true
-            } label: {
-                Label("Add First Identity", systemImage: "plus.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, Spacing.xl)
-                    .padding(.vertical, Spacing.md)
-                    .background(Palette.accentGradient)
-                    .foregroundStyle(.white)
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .confirmationDialog("Add Identity", isPresented: $showEmptyAddSheet) {
-                addIdentityDialogActions
-            }
-
-            Spacer()
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemGroupedBackground))
-    }
-
-
-    // MARK: - Floating dock
-
-    // MARK: - Floating dock (integrates selection bar + action buttons)
-
-    private var floatingDock: some View {
-        let canFanOut = !selectedIds.isEmpty
-        let validCount = selectedIds.intersection(Set(repo.sessions.map(\.id))).count
-        let hasSelection = validCount > 0
-
-        return VStack(spacing: 0) {
-            // Selection bar — collapses into the dock when nothing is selected.
-            // Keeps a single material+shadow layer for a smooth size animation.
-            if hasSelection {
-                selectionBar(count: validCount)
-            }
-
-            // Action buttons — always present.
-            dockButtons(canFanOut: canFanOut)
-        }
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.card)
-                .strokeBorder(Color(.separator).opacity(0.3), lineWidth: 0.5)
-        )
-        .shadow(color: Color.black.opacity(0.08), radius: 12, x: 0, y: 4)
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: hasSelection)
     }
 
     @ViewBuilder
-    private var addIdentityDialogActions: some View {
-        Button("Sign in via IAM (auto-capture)") { showOAuthLogin = true }
-        Button("Paste Credential") { showManualAdd = true }
-        Button("Cancel", role: .cancel) {}
-    }
-
-    /// Top bar that surfaces "N selected · Clear" while the dock holds buttons below.
-    /// Background and corner-radius are inherited from the parent VStack clip, so
-    /// the only thing that animates is this row's height/opacity — no separate
-    /// layer pop-in.
-    private func selectionBar(count: Int) -> some View {
-        HStack(spacing: Spacing.sm) {
-            ZStack {
-                Circle()
-                    .fill(Palette.accent)
-                    .frame(width: 22, height: 22)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            Text("\(count) selected for fan-out")
-                .font(.caption.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(Palette.accentDeep)
-            Spacer(minLength: Spacing.sm)
-            Button {
-                selectedIds.removeAll()
-            } label: {
-                Text("Clear")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Palette.accent)
-                    .padding(.horizontal, Spacing.md)
-                    .padding(.vertical, 5)
-                    .background(.white.opacity(0.7), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(Palette.accent.opacity(0.2), lineWidth: 0.5)
-                    )
-            }
-            .buttonStyle(PressableButtonStyle())
+    private var addIdentityMenuItems: some View {
+        Button { showOAuthLogin = true } label: {
+            Label("Sign in via IAM", systemImage: "person.badge.key")
         }
-        .padding(.horizontal, Spacing.md + 2)
-        .padding(.vertical, Spacing.sm + 2)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.accentSurface.opacity(0.65))
-        // Asymmetric transition: slide in from top of the dock, slide out crisper.
-        .transition(.asymmetric(
-            insertion: .move(edge: .bottom).combined(with: .opacity),
-            removal:   .move(edge: .bottom).combined(with: .opacity)
-        ))
-    }
-
-    /// Add-identity + Fan-out CTA row.  Always visible.
-    private func dockButtons(canFanOut: Bool) -> some View {
-        HStack(spacing: Spacing.sm + 2) {
-            Button {
-                showAddSheet = true
-            } label: {
-                Image(systemName: "person.crop.circle.badge.plus")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(Color(.label))
-                    .frame(width: 56, height: 56)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Radius.inner))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Radius.inner)
-                            .strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5)
-                    )
-            }
-            .buttonStyle(PressableButtonStyle())
-            .confirmationDialog("Add Identity", isPresented: $showAddSheet) {
-                addIdentityDialogActions
-            }
-
-            Button {
-                guard canFanOut else { return }
-                showScanner = true
-            } label: {
-                HStack(spacing: Spacing.sm) {
-                    Image(systemName: "qrcode.viewfinder")
-                        .font(.system(size: 18, weight: .bold))
-                    Text(canFanOut ? "Fan-out \(selectedIds.count)" : "Select identities first")
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
-                    if canFanOut {
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.right")
-                            .font(.subheadline.weight(.bold))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 56)
-                .padding(.horizontal, Spacing.lg)
-                .background(
-                    canFanOut
-                    ? AnyShapeStyle(Palette.accentGradient)
-                    : AnyShapeStyle(Color(.systemFill))
-                )
-                .clipShape(RoundedRectangle(cornerRadius: Radius.inner))
-                .foregroundStyle(canFanOut ? .white : Color(.secondaryLabel))
-                .shadow(color: canFanOut ? Palette.accent.opacity(0.4) : .clear,
-                        radius: canFanOut ? 10 : 0, x: 0, y: 5)
-            }
-            .disabled(!canFanOut)
-            .buttonStyle(PressableButtonStyle())
-            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: canFanOut)
-        }
-        .padding(.horizontal, Spacing.sm + 2)
-        .padding(.vertical, Spacing.sm + 2)
-    }
-
-    // MARK: - Color scheme
-
-    private var colorScheme: ColorScheme? {
-        switch ColorSchemeMode(rawValue: schemeMode) ?? .system {
-        case .system: nil
-        case .light:  .light
-        case .dark:   .dark
-        }
-    }
-
-    // MARK: - Toolbar
-
-    @ToolbarContentBuilder
-    private var toolbarItems: some ToolbarContent {
-        // Quick theme toggle — single tap cycles System → Light → Dark → System.
-        ToolbarItem(placement: .topBarLeading) {
-            let current = ColorSchemeMode(rawValue: schemeMode) ?? .system
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    schemeMode = (schemeMode + 1) % 3
-                }
-            } label: {
-                Image(systemName: current.icon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Palette.accent)
-                    .symbolRenderingMode(.hierarchical)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .accessibilityLabel("Theme: \(current.label)")
-        }
-
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button { showAbout = true } label: {
-                    Label("About", systemImage: "info.circle")
-                }
-                Divider()
-                Button(action: importFromClipboard) {
-                    Label("Import from Clipboard", systemImage: "doc.on.clipboard")
-                }
-                Button {
-                    showExportSheet = true
-                } label: {
-                    Label("Export to Clipboard", systemImage: "square.and.arrow.up")
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Palette.accent)
-            }
+        Button { showManualAdd = true } label: {
+            Label("Paste Credential", systemImage: "doc.on.clipboard")
         }
     }
 
@@ -563,8 +717,6 @@ struct MainView: View {
         do {
             let (u, c) = try repo.importJSON(text)
             showToast("Imported \(u) identities" + (c > 0 ? ", \(c) groups" : ""))
-        } catch is SessionRepository.StorageError {
-            showToast("Import stopped. Keychain could not save a credential.")
         } catch {
             showToast("Invalid clipboard format")
         }
@@ -578,247 +730,278 @@ struct MainView: View {
         UIPasteboard.general.string = content
         switch format {
         case .fullJSON:
-            showToast("Exported \(count) identities (full)")
+            showToast("Exported \(count) identities (JSON)")
         case .rawCookies:
-            showToast("Exported \(count) cookies (raw)")
+            showToast("Exported \(count) cookies")
         }
     }
 
-    // MARK: - Toast
+    // MARK: - Toast (M3 Snackbar)
 
     private func showToast(_ msg: String) {
         toastTask?.cancel()
-        toastMessage = msg
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+            toastMessage = msg
+        }
         toastTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(2.4))
             guard !Task.isCancelled else { return }
-            toastMessage = nil
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                toastMessage = nil
+            }
         }
     }
 
     @ViewBuilder
     private var toastOverlay: some View {
-        // The ZStack is always present so the dismiss transition can animate out.
-        ZStack(alignment: .bottom) {
-            Color.clear
-            if let msg = toastMessage {
-                Text(msg)
-                    .font(.subheadline)
-                    .padding(.horizontal, 20).padding(.vertical, 12)
-                    .background(.regularMaterial)
-                    .clipShape(Capsule())
-                    .shadow(radius: 4)
-                    .padding(.bottom, 120)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        if let msg = toastMessage {
+            Text(msg)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(m3.surface)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .background(m3.onSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                .padding(.bottom, 78)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: toastMessage)
     }
 }
 
-// MARK: - Course card (full-width, primary-action = toggle select-all)
+// MARK: - CourseTile (consistent 20pt continuous Material 3 tonal card)
 
-private struct CourseCard: View {
+private struct CourseTile: View {
     let course: Course
     let members: [UserSession]
     let selectedIds: Set<UUID>
+    let isEditing: Bool
     let onToggleAll: () -> Void
     let onEdit: () -> Void
+    let onDelete: () -> Void
 
-    /// True when every member of this course is in the global selection.
-    private var allSelected: Bool {
-        !members.isEmpty && members.allSatisfy { selectedIds.contains($0.id) }
-    }
-    /// True when *some but not all* members are selected.
-    private var partiallySelected: Bool {
-        !allSelected && members.contains(where: { selectedIds.contains($0.id) })
-    }
+    @Environment(\.m3) private var m3
+
     private var selectedInCourse: Int {
         members.filter { selectedIds.contains($0.id) }.count
     }
 
+    private var allSelected: Bool {
+        !members.isEmpty && selectedInCourse == members.count
+    }
+
+    private var partiallySelected: Bool {
+        !allSelected && selectedInCourse > 0
+    }
+
+    private var subtitleText: String {
+        if isEditing { return "Tap to edit" }
+        if members.isEmpty { return "Empty" }
+        if allSelected { return "All selected" }
+        if partiallySelected { return "\(selectedInCourse) selected" }
+        return "\(members.count) \(members.count == 1 ? "account" : "accounts")"
+    }
+
     var body: some View {
-        HStack(spacing: Spacing.md) {
-            folderIcon
-            VStack(alignment: .leading, spacing: 6) {
-                Text(course.name)
-                    .font(.headline)
-                    .foregroundStyle(allSelected ? .white : Color(.label))
-                    .lineLimit(1)
-                memberRow
+        let active = allSelected && !isEditing
+
+        Button {
+            if isEditing {
+                onEdit()
+            } else {
+                onToggleAll()
             }
-            Spacer(minLength: Spacing.sm)
-            selectionDot
-            editButton
+        } label: {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center) {
+                    ZStack {
+                        Circle()
+                            .fill(badgeBackground(active: active))
+                            .frame(width: 30, height: 30)
+                        Image(systemName: badgeIcon(active: active))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(badgeForeground(active: active))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+
+                    Spacer()
+
+                    if isEditing {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(m3.onSurfaceVariant)
+                    } else {
+                        Text(partiallySelected ? "\(selectedInCourse)/\(members.count)" : "\(members.count)")
+                            .font(.system(size: 18, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(active ? m3.onPrimaryContainer : m3.onSurface)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(course.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(active ? m3.onPrimaryContainer : m3.onSurface)
+                        .lineLimit(1)
+
+                    Text(subtitleText)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(active ? m3.onPrimaryContainer.opacity(0.75) : m3.onSurfaceVariant)
+                        .lineLimit(1)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(active ? m3.primaryContainer : m3.surfaceContainer)
+            )
         }
-        .padding(.horizontal, Spacing.lg)
-        .padding(.vertical, Spacing.md + 2)
-        .frame(minHeight: 76)
-        .background(cardBackground)
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.card)
-                .strokeBorder(borderColor, lineWidth: borderWidth)
-        )
-        .shadow(
-            color: allSelected ? Palette.accent.opacity(0.35) : Color.black.opacity(0.05),
-            radius: allSelected ? 12 : 4,
-            x: 0,
-            y: allSelected ? 6 : 2
-        )
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onToggleAll)   // implicit animations below drive the visual feedback
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: allSelected)
-        .animation(.easeInOut(duration: 0.2), value: partiallySelected)
-    }
-
-    // MARK: - Folder icon
-
-    private var folderIcon: some View {
-        ZStack {
-            Circle()
-                .fill(allSelected ? Color.white.opacity(0.22) : Palette.accentSurface)
-                .frame(width: 46, height: 46)
-            Image(systemName: "folder.fill")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(allSelected ? .white : Palette.accent)
-        }
-    }
-
-    // MARK: - Avatar stack + count
-
-    @ViewBuilder
-    private var memberRow: some View {
-        if members.isEmpty {
-            Text("No members — tap menu to add")
-                .font(.caption)
-                .foregroundStyle(allSelected ? .white.opacity(0.85) : .secondary)
-        } else {
-            HStack(spacing: Spacing.sm) {
-                avatarStack
-                Text(memberSummary)
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(allSelected ? .white.opacity(0.95) : .secondary)
+        .buttonStyle(PressableButtonStyle())
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: active)
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isEditing)
+        .sensoryFeedback(.selection, trigger: allSelected)
+        .contextMenu {
+            Button(action: onEdit) {
+                Label("Edit Group", systemImage: "pencil")
+            }
+            Divider()
+            Button(role: .destructive, action: onDelete) {
+                Label("Delete Group", systemImage: "trash")
             }
         }
     }
 
-    private var memberSummary: String {
-        if allSelected {
-            return "All \(members.count) selected"
-        } else if partiallySelected {
-            return "\(selectedInCourse) of \(members.count) selected"
-        } else {
-            return "\(members.count) \(members.count == 1 ? "member" : "members")"
-        }
+    private func badgeIcon(active: Bool) -> String {
+        if isEditing { return "pencil" }
+        if active { return "checkmark" }
+        if partiallySelected { return "minus" }
+        return "folder.fill"
     }
 
-    private var avatarStack: some View {
-        HStack(spacing: -8) {
-            ForEach(Array(members.prefix(3).enumerated()), id: \.element.id) { _, m in
-                miniAvatar(for: m)
+    private func badgeBackground(active: Bool) -> Color {
+        if isEditing { return m3.surfaceContainerHigh }
+        if active { return m3.primary }
+        if partiallySelected { return m3.primaryContainer }
+        return m3.surface
+    }
+
+    private func badgeForeground(active: Bool) -> Color {
+        if isEditing { return m3.onSurface }
+        if active { return m3.onPrimary }
+        if partiallySelected { return m3.primary }
+        return m3.onSurfaceVariant
+    }
+}
+
+// MARK: - CompactCoursePill (horizontal strip pill for short cover displays like iPhone Duo 466×678)
+
+private struct CompactCoursePill: View {
+    let course: Course
+    let members: [UserSession]
+    let selectedIds: Set<UUID>
+    let isEditing: Bool
+    let onToggleAll: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    @Environment(\.m3) private var m3
+
+    private var selectedInCourse: Int {
+        members.filter { selectedIds.contains($0.id) }.count
+    }
+
+    private var allSelected: Bool {
+        !members.isEmpty && selectedInCourse == members.count
+    }
+
+    private var partiallySelected: Bool {
+        !allSelected && selectedInCourse > 0
+    }
+
+    private var subtitleText: String {
+        if isEditing { return "Tap to edit" }
+        if members.isEmpty { return "Empty" }
+        if allSelected { return "All \(members.count)" }
+        if partiallySelected { return "\(selectedInCourse)/\(members.count) selected" }
+        return "\(members.count) \(members.count == 1 ? "account" : "accounts")"
+    }
+
+    var body: some View {
+        let active = allSelected && !isEditing
+
+        Button {
+            if isEditing {
+                onEdit()
+            } else {
+                onToggleAll()
             }
-            if members.count > 3 {
+        } label: {
+            HStack(spacing: 10) {
                 ZStack {
                     Circle()
-                        .fill(allSelected ? Color.white.opacity(0.25) : Color(.tertiarySystemFill))
-                        .frame(width: 22, height: 22)
-                    Text("+\(members.count - 3)")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(allSelected ? .white : .secondary)
+                        .fill(badgeBackground(active: active))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: badgeIcon(active: active))
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(badgeForeground(active: active))
+                        .contentTransition(.symbolEffect(.replace))
                 }
-                .overlay(
-                    Circle().strokeBorder(allSelected ? Palette.accent : Color(.systemBackground), lineWidth: 2)
-                )
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(course.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(active ? m3.onPrimaryContainer : m3.onSurface)
+                        .lineLimit(1)
+
+                    Text(subtitleText)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(active ? m3.onPrimaryContainer.opacity(0.75) : m3.onSurfaceVariant)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(active ? m3.primaryContainer : m3.surfaceContainer)
+            )
+        }
+        .buttonStyle(PressableButtonStyle())
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: active)
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: isEditing)
+        .sensoryFeedback(.selection, trigger: allSelected)
+        .contextMenu {
+            Button(action: onEdit) {
+                Label("Edit Group", systemImage: "pencil")
+            }
+            Divider()
+            Button(role: .destructive, action: onDelete) {
+                Label("Delete Group", systemImage: "trash")
             }
         }
     }
 
-    private func miniAvatar(for session: UserSession) -> some View {
-        let initial = session.displayName.first.map(String.init)?.uppercased() ?? "?"
-        return ZStack {
-            Circle()
-                .fill(allSelected ? Color.white.opacity(0.25) : Palette.accentSurface)
-                .frame(width: 22, height: 22)
-            Text(initial)
-                .font(.system(size: 10, weight: .bold, design: .rounded))
-                .foregroundStyle(allSelected ? .white : Palette.accentDeep)
-        }
-        .overlay(
-            Circle().strokeBorder(allSelected ? Palette.accent : Color(.systemBackground), lineWidth: 2)
-        )
+    private func badgeIcon(active: Bool) -> String {
+        if isEditing { return "pencil" }
+        if active { return "checkmark" }
+        if partiallySelected { return "minus" }
+        return "folder.fill"
     }
 
-    // MARK: - Selection dot (primary feedback)
-
-    private var selectionDot: some View {
-        ZStack {
-            Circle()
-                .fill(dotFill)
-                .frame(width: 32, height: 32)
-                .overlay(
-                    Circle().strokeBorder(dotStroke, lineWidth: 1.5)
-                )
-            if allSelected {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Palette.accent)
-                    .transition(.scale.combined(with: .opacity))
-            } else if partiallySelected {
-                Circle()
-                    .fill(Palette.accent)
-                    .frame(width: 10, height: 10)
-                    .transition(.scale.combined(with: .opacity))
-            }
-        }
+    private func badgeBackground(active: Bool) -> Color {
+        if isEditing { return m3.surfaceContainerHigh }
+        if active { return m3.primary }
+        if partiallySelected { return m3.primaryContainer }
+        return m3.surface
     }
 
-    private var dotFill: Color {
-        if allSelected { return .white }
-        if partiallySelected { return Palette.accentSurface }
-        return Color(.tertiarySystemFill).opacity(0.6)
-    }
-    private var dotStroke: Color {
-        if allSelected { return .clear }
-        return Color(.separator).opacity(0.5)
-    }
-
-    // MARK: - Edit button (secondary action, kept compact)
-
-    private var editButton: some View {
-        Button(action: onEdit) {
-            Image(systemName: "pencil")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(allSelected ? .white : Palette.accent)
-                .frame(width: 32, height: 32)
-                .background(
-                    allSelected ? Color.white.opacity(0.2) : Palette.accentSurface,
-                    in: Circle()
-                )
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Card background
-
-    @ViewBuilder
-    private var cardBackground: some View {
-        if allSelected {
-            Palette.accentGradient
-                .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-        } else {
-            Color(.systemBackground)
-                .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-        }
-    }
-
-    private var borderColor: Color {
-        if allSelected { return .clear }
-        if partiallySelected { return Palette.accent.opacity(0.6) }
-        return Color(.separator).opacity(0.4)
-    }
-    private var borderWidth: CGFloat {
-        partiallySelected ? 1.5 : 0.8
+    private func badgeForeground(active: Bool) -> Color {
+        if isEditing { return m3.onSurface }
+        if active { return m3.onPrimary }
+        if partiallySelected { return m3.primary }
+        return m3.onSurfaceVariant
     }
 }
 
@@ -829,81 +1012,96 @@ struct AttendanceLink: Identifiable, Hashable {
     let url: URL
 }
 
-// MARK: - Export Sheet
+// MARK: - Export Sheet (Material 3 tonal segmented options)
 
 struct ExportSheet: View {
     let count: Int
     let onExport: (SessionRepository.ExportFormat) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.m3) private var m3
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                Text("\(count) identit" + (count == 1 ? "y" : "ies") + " selected")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("\(count) \(count == 1 ? "identity" : "identities") selected")
+                        .font(.subheadline)
+                        .foregroundStyle(m3.onSurfaceVariant)
+                        .padding(.leading, 4)
 
-                VStack(spacing: 12) {
-                    exportOption(
-                        format: .fullJSON,
-                        icon: "doc.richtext",
-                        title: "Full JSON (Recommended)",
-                        subtitle: "With display names & groups — works on both iOS & Android"
-                    )
-
-                    exportOption(
-                        format: .rawCookies,
-                        icon: "text.alignleft",
-                        title: "Raw Cookies",
-                        subtitle: "One cookie per line — for sharing credentials only"
-                    )
+                    VStack(spacing: 3) {
+                        exportRow(
+                            format: .fullJSON,
+                            icon: "curlybraces",
+                            title: "Full JSON",
+                            subtitle: "Includes display names & groups — works on iOS & Android",
+                            index: 0, total: 2
+                        )
+                        exportRow(
+                            format: .rawCookies,
+                            icon: "text.alignleft",
+                            title: "Raw Cookies",
+                            subtitle: "One cookie per line — credentials only",
+                            index: 1, total: 2
+                        )
+                    }
                 }
-                .padding(.horizontal, 20)
-
-                Spacer()
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
             }
-            .padding(.top, 24)
+            .background(m3.surface.ignoresSafeArea())
+            .preferHorizontalBarsOnCoverDisplay()
             .navigationTitle("Export to Clipboard")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
             }
         }
     }
 
-    private func exportOption(format: SessionRepository.ExportFormat,
-                              icon: String, title: String, subtitle: String) -> some View {
+    private func exportRow(
+        format: SessionRepository.ExportFormat,
+        icon: String,
+        title: String,
+        subtitle: String,
+        index: Int,
+        total: Int
+    ) -> some View {
         Button {
             onExport(format)
         } label: {
             HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.title3)
-                    .frame(width: 36)
-                    .foregroundStyle(Color(hex: 0xB8A2FF))
+                ZStack {
+                    Circle()
+                        .fill(m3.primaryContainer)
+                        .frame(width: 40, height: 40)
+                    Image(systemName: icon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(m3.primary)
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(m3.onSurface)
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(m3.onSurfaceVariant)
                         .multilineTextAlignment(.leading)
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 Image(systemName: "arrow.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(m3.onSurfaceVariant)
             }
-            .padding(14)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .padding(16)
+            .background(m3.surfaceContainer, in: M3SegmentedShape.shape(index: index, total: total))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableButtonStyle())
     }
 }
