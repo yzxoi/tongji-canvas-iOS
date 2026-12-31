@@ -255,9 +255,9 @@ extension CanvasResponseTests {
 
     @Test(arguments: [
         "forscan?courseCode=demo&rollCallToken=demo_NORMAL_token",
-        "forscan/?rollCallToken=a%2Bb_NORMAL_c%3D&courseCode=demo",
+        "forscan/?rollCallToken=a%2Bb%3D",
         "drop_session2",
-        "drop_session2/?session=a%2Fb%2Bc%3D"
+        "drop_session2/?label=a%2Fb%2Bc%3D&courseCode=demo"
     ])
     func scanSurvivesFour404sWithOneCredential(_ target: String) async throws {
         let raw = "https://canvas.tongji.edu.cn/lms/mobile/" + target
