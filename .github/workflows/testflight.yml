@@ -22,7 +22,7 @@ jobs:
     if: >-
       (github.event_name == 'release' && !github.event.release.prerelease) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     environment: testflight
     env:
@@ -36,6 +36,24 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Select Xcode 27.2 (iOS 27.2 SDK for native iPhone Duo support)
+        run: |
+          if [[ -d /Applications/Xcode_27.2.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+          sdk_ver=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "Active iOS SDK: $sdk_ver"
+          if ! python3 - "$sdk_ver" <<'PY'
+          import sys
+          ver = tuple(int(p) for p in sys.argv[1].split(".")[:2])
+          sys.exit(0 if ver >= (27, 1) else 1)
+          PY
+          then
+            echo "::error::iPhone Duo requires iOS 27.1+ SDK (found $sdk_ver)."
+            exit 1
+          fi
 
       - name: Verify and read the published tag
         id: release
