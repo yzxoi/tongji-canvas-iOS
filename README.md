@@ -17,10 +17,22 @@ A Swift 6 iOS app for Tongji Canvas. Each selected identity uses its own session
 
 <div align="center">
 
-|  **Main**  |  **IAM Authentication**  |  **Multiplexer**  |
-|:----------:|:------------------------:|:-----------------:|
-| <img src="docs/screenshots/main.png" width="240" alt="Main — course groups, identity roster, fan-out CTA" /> | <img src="docs/screenshots/iam-login.png" width="240" alt="IAM Authentication — cookie auto-capture via WebView" /> | <img src="docs/screenshots/multiplexer.png" width="240" alt="Multiplexer — circular progress and per-identity status" /> |
-| Course groups, roster,<br/>fan-out CTA | Cookie auto-capture<br/>via embedded WebView | Circular progress,<br/>per-identity status |
+|  **Main (Indigo)**  |  **Multiplexer**  |  **QR Scanner**  |  **Dark Theme**  |
+|:-------------------:|:-----------------:|:----------------:|:----------------:|
+| <img src="docs/screenshots/main.png" width="190" alt="Main — Material 3 Expressive Indigo roster" /> | <img src="docs/screenshots/multiplexer.png" width="190" alt="Multiplexer — live per-identity progress and response preview" /> | <img src="docs/screenshots/scanner.png" width="190" alt="QR Scanner — viewfinder with torch and 2x zoom" /> | <img src="docs/screenshots/main-dark.png" width="190" alt="Main Dark Mode — adaptive Indigo dark surfaces" /> |
+| Dynamic themes &<br/>segmented roster | Concurrent fan-out &<br/>HTML response preview | Clean viewfinder &<br/>floating pill toolbar | Adaptive dark mode &<br/>6 dynamic palettes |
+
+### iPhone Duo (iOS 27.1+ Foldable Adaptive)
+
+|  **Unfolded Landscape Roster**  |  **Master-Detail Multiplexer**  |
+|:-------------------------------:|:-------------------------------:|
+| <img src="docs/screenshots/duo-landscape.png" width="380" alt="iPhone Duo unfolded landscape two-pane roster" /> | <img src="docs/screenshots/duo-batch.png" width="380" alt="iPhone Duo unfolded landscape Master-Detail multiplexer" /> |
+| Hinge-aligned 2-pane layout (`951 × 669 pt`) | Live response inspector beside results |
+
+|  **Cover Display (`466 × 678 pt`)**  |  **Half-Folded Tabletop Scanner**  |
+|:------------------------------------:|:----------------------------------:|
+| <img src="docs/screenshots/duo-cover.png" width="240" alt="iPhone Duo cover display compact layout" /> | <img src="docs/screenshots/duo-tabletop.png" width="240" alt="iPhone Duo half-folded tabletop QR scanner" /> |
+| Horizontal group pills & full-width cover bar | Upper viewfinder & lower armed control deck |
 
 </div>
 
