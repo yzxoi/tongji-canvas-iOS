@@ -132,12 +132,31 @@ struct CanvasResponseTests {
         #expect(LoginViewModel.identity(in: blank) == nil)
     }
 
+    @Test func loginUsesThreePartProbe() {
+        let url = LoginViewModel().loginURL
+        #expect(url.absoluteString == "https://canvas.tongji.edu.cn/lms/mobile/forscan?courseCode=2233&rollCallToken=2233_NORMAL_2233")
+        #expect(CookieHelper.isLoginLandingURL(url))
+    }
+
+    @Test func freeAttendanceDoesNotTriggerLoginVerification() {
+        let url = URL(string: "https://canvas.tongji.edu.cn/lms/mobile/drop_session2/")!
+        #expect(CookieHelper.isAttendanceURL(url))
+        #expect(!CookieHelper.isLoginLandingURL(url))
+    }
+
     @Test func restrictCredentials() {
         let url = LoginViewModel().loginURL
         #expect(CookieHelper.isAttendanceURL(url))
         for host in ["http://canvas.tongji.edu.cn", "https://canvas.tongji.edu.cn.example.org",
-                     "https://canvas.tongji.edu.cn:8888", "https://iam.tongji.edu.cn"] {
-            #expect(!CookieHelper.isAttendanceURL(URL(string: host + url.path)!))
+                     "https://canvas.tongji.edu.cn:8888", "https://iam.tongji.edu.cn",
+                     "https://user:pass@canvas.tongji.edu.cn"] {
+            for path in [url.path, "/lms/mobile/drop_session2/"] {
+                #expect(!CookieHelper.isAttendanceURL(URL(string: host + path)!))
+            }
+        }
+        for path in ["/login", "/lms/mobile/other", "/lms/mobile/drop_session20",
+                     "/lms/mobile/drop_session2/extra", "/lms/mobile/forscan%2F"] {
+            #expect(!CookieHelper.isAttendanceURL(URL(string: "https://canvas.tongji.edu.cn" + path)!))
         }
         let raw = "_canvas_middle_session=test; other=x"
         #expect(CookieHelper.mobileSession(in: CookieHelper.parseCookies(from: raw)) == "_canvas_middle_session=test")
@@ -234,14 +253,23 @@ extension CanvasResponseTests {
         }
     }
 
-    @Test func scanSurvivesFour404sWithOneCredential() async throws {
+    @Test(arguments: [
+        "forscan?courseCode=demo&rollCallToken=demo_NORMAL_token",
+        "forscan/?rollCallToken=a%2Bb_NORMAL_c%3D&courseCode=demo",
+        "drop_session2",
+        "drop_session2/?session=a%2Fb%2Bc%3D"
+    ])
+    func scanSurvivesFour404sWithOneCredential(_ target: String) async throws {
+        let raw = "https://canvas.tongji.edu.cn/lms/mobile/" + target
+        var request = scan
+        request.url = URL(string: raw)
         let stub = CanvasStub([.empty, .empty, .empty, .empty, .init(200, "已签过")])
-        let result = try await BatchSignViewModel.sendMobileRequest(scan, send: stub.send)
+        let result = try await BatchSignViewModel.sendMobileRequest(request, send: stub.send)
         #expect(result.html == "已签过")
         let requests = await stub.requests
         #expect(requests.count == 5)
         #expect(requests.allSatisfy {
-            $0.url == scan.url && $0.value(forHTTPHeaderField: "Cookie") == "_canvas_middle_session=original"
+            $0.url?.absoluteString == raw && $0.value(forHTTPHeaderField: "Cookie") == "_canvas_middle_session=original"
         })
     }
 
